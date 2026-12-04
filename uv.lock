@@ -1313,15 +1313,15 @@ wheels = [
 
 [[package]]
 name = "pyzstd"
-version = "0.20.0"
+version = "0.20.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "backports-zstd", marker = "python_full_version < '3.14'" },
     { name = "typing-extensions", marker = "python_full_version < '3.13'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/15/13/df08504a60f7a7a4109f1fb8104c1517212e6cbd43ecde5e625f999c904e/pyzstd-0.20.0.tar.gz", hash = "sha256:f6647f7e7026970551f97cafa2340f88b42cb25d0fcffcc3cd93dd78e5f27504", size = 71001, upload-time = "2026-10-11T17:29:54.303Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9e/42/c819e9d85a067670a4cb01ae49e00c974567e787d7944d1c9e4ae4030a67/pyzstd-0.20.1.tar.gz", hash = "sha256:391dc2042e2a377e562f4d63373d6a2445dcf6cb5ff540488e87445de956e12a", size = 71050, upload-time = "2026-11-29T15:14:23.07Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b9/92/e924ae7de1d3fdbfed9022e78085e5028d8b5c7bc6c98b2fbf8b4def5f98/pyzstd-0.20.0-py3-none-any.whl", hash = "sha256:9c6aff5aa9b12bb14d51f724915f176db9b187214d66d93d990c75ff054483c6", size = 23755, upload-time = "2026-10-11T17:29:52.852Z" },
+    { url = "https://files.pythonhosted.org/packages/02/f1/838bfb925e58c1140171408917c00dda77bd0f97e92bdbc9824e4248357f/pyzstd-0.20.1-py3-none-any.whl", hash = "sha256:668bf7680e8300e9850b818cd80781ebc82b33c5ec06cdbb03a2028a8854e29f", size = 23794, upload-time = "2026-11-29T15:14:21.638Z" },
 ]
 
 [[package]]
