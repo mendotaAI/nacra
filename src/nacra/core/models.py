@@ -1186,7 +1186,7 @@ class HarnessSpec(NacraModel):
     @field_validator("options")
     @classmethod
     def _finite_options(cls, v: dict[str, Any]) -> dict[str, Any]:
-        return _finite(v, "options")
+        return _finite(v, "options") if v else v
 
     @model_validator(mode="after")
     def _kind_fields(self) -> HarnessSpec:
@@ -1495,10 +1495,24 @@ class OutcomeStatus(StrEnum):
 def _has_non_finite(value: Any) -> bool:
     if isinstance(value, float):
         return not math.isfinite(value)
+    if isinstance(value, dict):
+        for v in value.values():
+            if isinstance(v, float):
+                if not math.isfinite(v):
+                    return True
+            elif isinstance(v, Mapping | list | tuple) and _has_non_finite(v):
+                return True
+        return False
     if isinstance(value, Mapping):
         return any(_has_non_finite(v) for v in value.values())
     if isinstance(value, list | tuple):
-        return any(_has_non_finite(v) for v in value)
+        for v in value:
+            if isinstance(v, float):
+                if not math.isfinite(v):
+                    return True
+            elif isinstance(v, Mapping | list | tuple) and _has_non_finite(v):
+                return True
+        return False
     return False
 
 
@@ -1518,7 +1532,9 @@ class Outcome(OpenModel):
 
     @model_validator(mode="after")
     def _finite(self) -> Outcome:
-        if _has_non_finite(self.metrics) or _has_non_finite(self.model_extra or {}):
+        if (self.metrics and _has_non_finite(self.metrics)) or (
+            self.model_extra and _has_non_finite(self.model_extra)
+        ):
             raise ValueError("outcome metrics and extra values must be finite numbers (no NaN or infinity)")
         return self
 
@@ -1730,7 +1746,9 @@ class Trial(NacraModel):
         (stored rows, events, replies, ``--json``) carries it, and reading that JSON back ignores it
         (otherwise ``extra="forbid"`` would refuse every stored trial)."""
         if isinstance(data, Mapping) and "contradicts_outcome" in data:
-            data = {k: v for k, v in data.items() if k != "contradicts_outcome"}
+            copied = dict(data)
+            copied.pop("contradicts_outcome", None)
+            return copied
         return data
 
     @model_validator(mode="after")

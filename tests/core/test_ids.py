@@ -59,3 +59,26 @@ def test_digests() -> None:
     d = digest_bytes(b"hello")
     assert is_digest(d)
     assert digest_json({"b": 1, "a": [1, 2]}) == digest_json({"a": [1, 2], "b": 1})
+
+
+def test_clock_format_and_parse_match_canonical_utc() -> None:
+    from datetime import UTC, datetime, timedelta, timezone
+
+    from nacra.core.clock import format_ts, human_ts, parse_ts
+
+    for dt in (
+        datetime(1, 1, 1, 0, 0, 0, 0, tzinfo=UTC),
+        datetime(2026, 1, 2, 3, 4, 5, 123456, tzinfo=UTC),
+        datetime(2026, 12, 31, 23, 59, 59, 999999, tzinfo=timezone(timedelta(hours=8))),
+        datetime(9999, 12, 31, 18, 59, 59, 0, tzinfo=timezone(timedelta(hours=-5))),
+    ):
+        assert format_ts(dt) == dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        assert human_ts(dt) == dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        assert human_ts(format_ts(dt)) == dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        assert parse_ts(format_ts(dt)) == dt.astimezone(UTC)
+    with pytest.raises(ValueError, match="naive"):
+        format_ts(datetime(2026, 1, 1))
+    with pytest.raises(ValueError, match="naive"):
+        human_ts(datetime(2026, 1, 1))
+    with pytest.raises(ValueError, match="timezone"):
+        parse_ts("2026-01-01T00:00:00")

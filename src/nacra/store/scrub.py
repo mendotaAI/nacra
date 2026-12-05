@@ -71,9 +71,14 @@ import zipfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import AnyStr, BinaryIO
+from typing import Any, AnyStr, BinaryIO
 
 import pyzstd
+
+try:
+    import re2 as _re2
+except ImportError:  # pragma: no cover - google-re2 ships alongside cel-python
+    _re2 = None  # type: ignore[assignment]
 
 from nacra.core.bundle import ScrubFinding, ScrubReport
 from nacra.core.secrets import ESCAPED_START, KEY_START, KEY_START_US, Canary
@@ -793,6 +798,115 @@ class _Budget:
 _DENSE_ANCHORS = 256
 """Anchor hits in one buffer after which a pattern scans the rest of the buffer in one regex pass."""
 
+_RE2_CANARY_THRESHOLD = 64 << 10
+"""Cumulative scanned bytes at which a scan with multiple canary needles compiles one RE2 Set."""
+
+_RE2_MAX_MEM = 64 << 20
+_RE2_META = frozenset(b"\\^$.|?*+()[]{}")
+
+# Sound RE2 superset prefilters keyed by each built-in TokenPattern.regex. Every match of the
+# pattern's full Python regex contains a match of its prefilter (with at most `pattern.lead` bytes
+# before the prefilter start); RE2 hits are always verified by the exact Python regex and checks.
+_BUILTIN_RE2_PREFILTERS: dict[str, bytes] = {
+    p.regex: expr
+    for p, expr in zip(
+        EXTENDED_PATTERNS,
+        (
+            rb"sk-ant-[A-Za-z0-9_-]{20}",
+            rb"sk-or-v1-[A-Za-z0-9]{32}",
+            rb"sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{32}",
+            rb"ya29\.[A-Za-z0-9_-]{20}",
+            rb"1//0[A-Za-z0-9_-]{30}",
+            rb"AIza[0-9A-Za-z_-]{35}",
+            rb"""refresh_token["']?\s{0,8}[:=]\s{0,8}["']?[A-Za-z0-9._~+/=-]{16}""",
+            rb"(?:AKIA|ASIA)[0-9A-Z]{16}",
+            rb"(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22})",
+            rb"xox[abcepsro]-[0-9]{1,20}-",
+            rb"(?i:authorization)[\"']?\s{0,8}[:=]\s{0,8}[\"']?(?i:bearer)\s{1,8}[A-Za-z0-9._~+/-]{20}",
+            rb"-----BEGIN (?:[A-Z0-9]+ ){0,4}PRIVATE KEY-----",
+            rb"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
+        ),
+        strict=True,
+    )
+}
+
+
+def _re2_options(*, case_sensitive: bool = True) -> Any:
+    opts = _re2.Options()
+    opts.encoding = _re2.Options.Encoding.LATIN1
+    opts.log_errors = False
+    opts.case_sensitive = case_sensitive
+    opts.max_mem = _RE2_MAX_MEM
+    return opts
+
+
+def _re2_literal(needle: bytes) -> bytes:
+    """RE2 byte-exact literal pattern with no raw control, non-ASCII or NUL bytes."""
+    parts: list[bytes] = []
+    for ch in needle:
+        if ch in _RE2_META:
+            parts.append(b"\\" + bytes([ch]))
+        elif 0x20 <= ch <= 0x7E:
+            parts.append(bytes([ch]))
+        else:
+            parts.append(f"\\x{ch:02x}".encode("ascii"))
+    return b"".join(parts)
+
+
+def _compile_re2_rx(expr: bytes, *, case_sensitive: bool = True) -> Any:
+    if _re2 is None:
+        return None
+    try:
+        return _re2.compile(expr, _re2_options(case_sensitive=case_sensitive))
+    except Exception:
+        return None
+
+
+def _build_re2_set(items: Sequence[tuple[bytes, int]]) -> tuple[Any, tuple[int, ...]] | None:
+    """Compile ``(expr, tag)`` entries into one RE2 SearchSet; returns ``(set, tag_by_index)`` or
+    ``None`` when RE2 is unavailable or refuses the set."""
+    if _re2 is None or not items:
+        return None
+    try:
+        search_set = _re2.Set.SearchSet(_re2_options())
+        tags: list[int] = []
+        for expr, tag in items:
+            idx = search_set.Add(expr)
+            if idx < 0:
+                return None
+            tags.append(tag)
+        search_set.Compile()
+    except Exception:
+        return None
+    return search_set, tuple(tags)
+
+
+def _build_pct_guard(needles: Sequence[_Needle]) -> Any:
+    """Sound RE2 prefilter matching any ``%XX`` whose decoded byte appears in at least one raw
+    canary needle. When it does not match ``buf``, no percent-encoded canary can appear in
+    ``pct_decode(buf)`` without already matching raw in ``buf``."""
+    if _re2 is None or not needles:
+        return None
+    alphabet: set[int] = set()
+    for n in needles:
+        alphabet.update(n.needle)
+    if not alphabet:
+        return None
+    if len(alphabet) == 256:
+        return _compile_re2_rx(rb"%[0-9A-Fa-f]{2}")
+    by_hi: dict[int, list[int]] = {}
+    for byte in sorted(alphabet):
+        by_hi.setdefault(byte >> 4, []).append(byte & 0xF)
+    branches: list[bytes] = []
+    for hi, lows in by_hi.items():
+        hi_ch = f"{hi:x}".encode("ascii")
+        if len(lows) == 1:
+            branches.append(hi_ch + f"{lows[0]:x}".encode("ascii"))
+        else:
+            lo_cls = b"".join(f"{lo:x}".encode("ascii") for lo in lows)
+            branches.append(hi_ch + b"[" + lo_cls + b"]")
+    return _compile_re2_rx(b"%(?:" + b"|".join(branches) + b")", case_sensitive=False)
+
 
 def _value_groups(rx: re.Pattern[AnyStr]) -> tuple[str, ...]:
     """The groups that hold a pattern's value (``v``, ``v_<name>`` for alternatives)."""
@@ -818,7 +932,18 @@ def _allowed(allow: Sequence[re.Pattern[AnyStr]], whole: AnyStr, value: AnyStr) 
 class _CompiledPattern:
     """A :class:`TokenPattern` compiled for bytes and tried at the occurrences of its anchors."""
 
-    __slots__ = ("anchors", "check", "groups", "ignore_case", "lead", "not_in_base64", "rule", "rx")
+    __slots__ = (
+        "anchors",
+        "check",
+        "groups",
+        "ignore_case",
+        "lead",
+        "not_in_base64",
+        "re2_exprs",
+        "re2_rx",
+        "rule",
+        "rx",
+    )
 
     def __init__(self, pattern: TokenPattern) -> None:
         self.rule = f"regex:{pattern.name}"
@@ -831,6 +956,19 @@ class _CompiledPattern:
         self.anchors = tuple(
             (a.lower() if self.ignore_case else a).encode("utf-8") for a in pattern.anchors if a
         )
+        builtin_expr = _BUILTIN_RE2_PREFILTERS.get(pattern.regex)
+        if builtin_expr is not None:
+            self.re2_exprs: tuple[bytes, ...] = (builtin_expr,)
+            self.re2_rx = _compile_re2_rx(builtin_expr)
+        elif self.anchors:
+            self.re2_exprs = tuple(
+                (b"(?i:" + _re2_literal(a) + b")" if self.ignore_case else _re2_literal(a))
+                for a in self.anchors
+            )
+            self.re2_rx = None
+        else:
+            self.re2_exprs = ()
+            self.re2_rx = None
 
     def _accept(
         self, m: re.Match[bytes] | None, allow: Sequence[re.Pattern[bytes]], data: bool = True
@@ -864,6 +1002,19 @@ class _CompiledPattern:
         anchors ignore case). ``data=False`` (a member path) never exempts a match as base64 data."""
         if not self.anchors:
             return self._search(buf, 0, allow, data)
+        if self.re2_rx is not None:
+            pos = 0
+            hits = 0
+            while (pm := self.re2_rx.search(buf, pos)) is not None:
+                i = pm.start()
+                hits += 1
+                if hits > _DENSE_ANCHORS:
+                    return self._search(buf, max(0, i - self.lead), allow, data)
+                for start in range(max(0, i - self.lead), i + 1):
+                    if self._accept(self.rx.match(buf, start), allow, data):
+                        return start
+                pos = i + 1
+            return None
         hay = lowered if self.ignore_case and lowered is not None else buf
         best: int | None = None
         hits = 0
@@ -904,6 +1055,52 @@ class _Matcher:
     lower: bool  # some needle or anchor is case-insensitive: compute buf.lower() once per buffer
     should_stop: StopCheck | None = None  # asked between files and every chunk read (Stopped)
     decoded: list[_Needle] = field(default_factory=list)  # searched after pct_decode (canary pct)
+    pattern_re2: tuple[Any, tuple[int, ...]] | None = None
+    unanchored_patterns: tuple[int, ...] = ()
+    combined_re2: tuple[Any, tuple[int, ...]] | None = None
+    combined_tried: bool = False
+    decoded_re2: tuple[Any, tuple[int, ...]] | None = None
+    decoded_tried: bool = False
+    pct_guard: Any = None
+    pct_guard_tried: bool = False
+    bytes_seen: int = 0
+
+    def ensure_combined_re2(self) -> tuple[Any, tuple[int, ...]] | None:
+        if self.combined_tried:
+            return self.combined_re2
+        self.combined_tried = True
+        if _re2 is None:
+            return None
+        items: list[tuple[bytes, int]] = []
+        n_needles = len(self.needles)
+        for idx, n in enumerate(self.needles):
+            expr = _re2_literal(n.needle)
+            if n.ignore_case:
+                expr = b"(?i:" + expr + b")"
+            items.append((expr, idx))
+        for p_idx, p in enumerate(self.patterns):
+            tag = n_needles + p_idx
+            for expr in p.re2_exprs:
+                items.append((expr, tag))
+        self.combined_re2 = _build_re2_set(items)
+        return self.combined_re2
+
+    def ensure_decoded_re2(self) -> tuple[Any, tuple[int, ...]] | None:
+        if self.decoded_tried:
+            return self.decoded_re2
+        self.decoded_tried = True
+        if _re2 is None or len(self.decoded) < 4:
+            return None
+        items = [(_re2_literal(n.needle), idx) for idx, n in enumerate(self.decoded)]
+        self.decoded_re2 = _build_re2_set(items)
+        return self.decoded_re2
+
+    def ensure_pct_guard(self) -> Any:
+        if self.pct_guard_tried:
+            return self.pct_guard
+        self.pct_guard_tried = True
+        self.pct_guard = _build_pct_guard(self.decoded)
+        return self.pct_guard
 
 
 class CanaryScrubber:
@@ -916,9 +1113,8 @@ class CanaryScrubber:
     (canary hits are never allowed).
     ``max_findings`` caps the report size (the report is never clean once anything is found).
 
-    Each buffer is searched once per canary needle (a fast substring search) and once per token
-    pattern around the occurrences of its literal anchors, so a scan costs a few substring searches
-    per chunk rather than one regex pass per pattern.
+    Each buffer is prefiltered in a single linear pass with RE2 (falling back to substring anchor
+    searches when RE2 is unavailable), then verified with the exact canary search or pattern regex.
     """
 
     def __init__(
@@ -943,6 +1139,16 @@ class CanaryScrubber:
         self._str_patterns = [(p, re.compile(p.regex)) for p in self.patterns]
         self._pattern_overlap = max((p.max_len for p in self.patterns), default=1)
         self._lower_anchors = any(p.anchors_ignore_case and p.anchors for p in self.patterns)
+        pat_items: list[tuple[bytes, int]] = []
+        unanchored: list[int] = []
+        for idx, cp in enumerate(self._compiled):
+            if cp.re2_exprs:
+                for expr in cp.re2_exprs:
+                    pat_items.append((expr, idx))
+            else:
+                unanchored.append(idx)
+        self._pattern_re2 = _build_re2_set(pat_items)
+        self._unanchored_patterns = tuple(unanchored)
 
     # ------------------------------------------------------------------------------ public
     def scan(
@@ -1093,6 +1299,8 @@ class CanaryScrubber:
             max(longest, self._pattern_overlap) - 1,
             lower,
             decoded=decoded,
+            pattern_re2=self._pattern_re2,
+            unanchored_patterns=self._unanchored_patterns,
         )
 
     def _scan_file(
@@ -1142,29 +1350,113 @@ class CanaryScrubber:
         found: set[str],
         findings: list[ScrubFinding],
     ) -> None:
-        lowered = buf.lower() if matcher.lower else None
-        for n in matcher.needles:
-            if n.rule in found or (n.shadow is not None and n.shadow in found):
-                continue
-            i = (lowered if n.ignore_case and lowered is not None else buf).find(n.needle)
-            if i >= 0:
-                found.add(n.rule)
-                findings.append(ScrubFinding(path=path, rule=n.rule, offset=base + i))
-        pending = [n for n in matcher.decoded if n.rule not in found and n.shadow not in found]
-        if pending and b"%" in buf:
-            decoded = pct_decode(buf)
-            for n in pending:
-                i = decoded.find(n.needle)
+        lowered: bytes | None = None
+
+        def get_lowered() -> bytes:
+            nonlocal lowered
+            if lowered is None:
+                lowered = buf.lower()
+            return lowered
+
+        matcher.bytes_seen += len(buf)
+        combined = (
+            matcher.ensure_combined_re2()
+            if len(matcher.needles) >= 4 and matcher.bytes_seen >= _RE2_CANARY_THRESHOLD
+            else None
+        )
+        if combined is not None:
+            search_set, tags = combined
+            n_needles = len(matcher.needles)
+            raw_hits = search_set.Match(buf)
+            needle_hits: set[int] = set()
+            pattern_hits: set[int] = set(matcher.unanchored_patterns)
+            if raw_hits:
+                for hit in raw_hits:
+                    tag = tags[hit]
+                    if tag < n_needles:
+                        needle_hits.add(tag)
+                    else:
+                        pattern_hits.add(tag - n_needles)
+            for idx in sorted(needle_hits):
+                n = matcher.needles[idx]
+                if n.rule in found or (n.shadow is not None and n.shadow in found):
+                    continue
+                i = (get_lowered() if n.ignore_case else buf).find(n.needle)
                 if i >= 0:
                     found.add(n.rule)
-                    findings.append(ScrubFinding(path=path, rule=n.rule, offset=base + _pct_offset(buf, i)))
-        for p in matcher.patterns:
-            if p.rule in found:
-                continue
-            at = p.first(buf, lowered, matcher.allow)
-            if at is not None:
-                found.add(p.rule)
-                findings.append(ScrubFinding(path=path, rule=p.rule, offset=base + at))
+                    findings.append(ScrubFinding(path=path, rule=n.rule, offset=base + i))
+            for p_idx in sorted(pattern_hits):
+                p = matcher.patterns[p_idx]
+                if p.rule in found:
+                    continue
+                at = p.first(
+                    buf, get_lowered() if p.ignore_case and p.re2_rx is None else None, matcher.allow
+                )
+                if at is not None:
+                    found.add(p.rule)
+                    findings.append(ScrubFinding(path=path, rule=p.rule, offset=base + at))
+        else:
+            for n in matcher.needles:
+                if n.rule in found or (n.shadow is not None and n.shadow in found):
+                    continue
+                i = (get_lowered() if n.ignore_case else buf).find(n.needle)
+                if i >= 0:
+                    found.add(n.rule)
+                    findings.append(ScrubFinding(path=path, rule=n.rule, offset=base + i))
+            if matcher.pattern_re2 is not None:
+                pat_set, pat_tags = matcher.pattern_re2
+                pat_raw_hits = pat_set.Match(buf)
+                pat_indices = set(matcher.unanchored_patterns)
+                if pat_raw_hits:
+                    for hit in pat_raw_hits:
+                        pat_indices.add(pat_tags[hit])
+                for p_idx in sorted(pat_indices):
+                    p = matcher.patterns[p_idx]
+                    if p.rule in found:
+                        continue
+                    at = p.first(
+                        buf, get_lowered() if p.ignore_case and p.re2_rx is None else None, matcher.allow
+                    )
+                    if at is not None:
+                        found.add(p.rule)
+                        findings.append(ScrubFinding(path=path, rule=p.rule, offset=base + at))
+            else:
+                for p in matcher.patterns:
+                    if p.rule in found:
+                        continue
+                    at = p.first(buf, get_lowered() if p.ignore_case else None, matcher.allow)
+                    if at is not None:
+                        found.add(p.rule)
+                        findings.append(ScrubFinding(path=path, rule=p.rule, offset=base + at))
+
+        pending = [n for n in matcher.decoded if n.rule not in found and n.shadow not in found]
+        if pending and b"%" in buf:
+            pct_guard = matcher.ensure_pct_guard()
+            if pct_guard is None or pct_guard.search(buf) is not None:
+                decoded = pct_decode(buf)
+                dec_re2 = matcher.ensure_decoded_re2()
+                if dec_re2 is not None:
+                    dec_set, dec_tags = dec_re2
+                    dec_hits = dec_set.Match(decoded)
+                    if dec_hits:
+                        for idx in sorted({dec_tags[h] for h in dec_hits}):
+                            n = matcher.decoded[idx]
+                            if n.rule in found or (n.shadow is not None and n.shadow in found):
+                                continue
+                            i = decoded.find(n.needle)
+                            if i >= 0:
+                                found.add(n.rule)
+                                findings.append(
+                                    ScrubFinding(path=path, rule=n.rule, offset=base + _pct_offset(buf, i))
+                                )
+                else:
+                    for n in pending:
+                        i = decoded.find(n.needle)
+                        if i >= 0:
+                            found.add(n.rule)
+                            findings.append(
+                                ScrubFinding(path=path, rule=n.rule, offset=base + _pct_offset(buf, i))
+                            )
 
     def _scan_nested(self, f: BinaryIO, path: str, matcher: _Matcher, findings: list[ScrubFinding]) -> None:
         magic = f.read(6)

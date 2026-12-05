@@ -40,6 +40,7 @@ from nacra.core.models import (
 __all__ = [
     "ACTIVE_TRIAL_STATES",
     "SPEND_WINDOW",
+    "TRIAL_CACHE_MAX",
     "CampaignRecord",
     "CampaignSpend",
     "GroupKey",
@@ -48,6 +49,7 @@ __all__ = [
     "Repo",
     "RequiredProblem",
     "SpendWindow",
+    "TrialParseCache",
     "basis_moved",
     "campaign_wrote",
     "policy_writer",
@@ -55,12 +57,80 @@ __all__ = [
 
 ACTIVE_TRIAL_STATES: tuple[TrialState, ...] = (TrialState.LEASED, TrialState.RUNNING, TrialState.UPLOADING)
 
+TRIAL_CACHE_MAX = 4096
+"""Parsed ``Trial`` rows cached by exact JSON text (bounded FIFO, shared by ``Repo`` and ``Projector``).
+
+Keying by the exact JSON string makes the cache a pure function of stored row content: uncommitted
+writes, rollbacks, MVCC snapshots and out-of-band SQLite edits never see stale objects."""
+
+
+class TrialParseCache:
+    """Thread-safe bounded cache mapping ``trial_id`` to ``(raw_json, parsed Trial)``.
+
+    Every lookup verifies exact JSON text equality (``cached_raw == raw``), so the cache remains a
+    pure function of stored row content: uncommitted writes, rollbacks, MVCC snapshots and
+    out-of-band SQLite edits never observe stale objects, while repeated updates to an active trial
+    overwrite its single slot instead of evicting other trials."""
+
+    __slots__ = ("_entries", "_lock", "_max")
+
+    def __init__(self, max_entries: int = TRIAL_CACHE_MAX) -> None:
+        self._max = max(0, max_entries)
+        self._lock = threading.Lock()
+        self._entries: dict[str, tuple[str, Trial]] = {}
+
+    def put(self, trial_id: str, raw: str, trial: Trial) -> None:
+        if self._max <= 0:
+            return
+        with self._lock:
+            if trial_id not in self._entries and len(self._entries) >= self._max:
+                self._entries.pop(next(iter(self._entries)))
+            self._entries[trial_id] = (raw, trial)
+
+    def parse(self, trial_id: str, raw: str) -> Trial:
+        if self._max <= 0:
+            return Trial.model_validate_json(raw)
+        with self._lock:
+            hit = self._entries.get(trial_id)
+        if hit is not None and hit[0] == raw:
+            return hit[1]
+        trial = Trial.model_validate_json(raw)
+        self.put(trial_id, raw, trial)
+        return trial
+
+    def parse_many(self, rows: Sequence[tuple[str, str]]) -> list[Trial]:
+        if not rows:
+            return []
+        if self._max <= 0:
+            return [Trial.model_validate_json(raw) for _, raw in rows]
+        out: list[Trial | None] = [None] * len(rows)
+        misses: list[tuple[int, str, str]] = []
+        with self._lock:
+            entries = self._entries
+            for idx, (trial_id, raw) in enumerate(rows):
+                hit = entries.get(trial_id)
+                if hit is not None and hit[0] == raw:
+                    out[idx] = hit[1]
+                else:
+                    misses.append((idx, trial_id, raw))
+        if misses:
+            parsed = [(idx, tid, raw, Trial.model_validate_json(raw)) for idx, tid, raw in misses]
+            with self._lock:
+                entries = self._entries
+                limit = self._max
+                for idx, tid, raw, trial in parsed:
+                    out[idx] = trial
+                    if tid not in entries and len(entries) >= limit:
+                        entries.pop(next(iter(entries)))
+                    entries[tid] = (raw, trial)
+        return out  # type: ignore[return-value]
+
 
 _ARM_COUNTS = (
     "SELECT arm, task, verdict, state IN ('failed', 'quarantined') AS ended, state, COUNT(*) AS n"
     " FROM trials WHERE campaign = ? AND state != 'cancelled'"
 )
-_ARM_COUNTS_GROUP = " GROUP BY arm, task, verdict, ended, state"
+_ARM_COUNTS_GROUP = " GROUP BY arm, task, verdict, state"
 
 
 def _fold_arm_count(
@@ -336,8 +406,9 @@ class RequiredProblem:
 
 
 class Repo:
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, *, trial_cache: TrialParseCache | None = None) -> None:
         self._db = db
+        self._trial_cache = trial_cache if trial_cache is not None else TrialParseCache()
 
     # ------------------------------------------------------------------------------ users
 
@@ -484,7 +555,7 @@ class Repo:
 
     def trial(self, trial_id: str) -> Trial | None:
         row = self._db.query_one("SELECT data FROM trials WHERE id = ?", [trial_id])
-        return Trial.model_validate_json(row["data"]) if row else None
+        return self._trial_cache.parse(trial_id, str(row["data"])) if row is not None else None
 
     def require_trial(self, trial_id: str) -> Trial:
         trial = self.trial(trial_id)
@@ -498,6 +569,11 @@ class Repo:
         if row is None:
             return {}, None
         return json.loads(row["task_labels"]), row["account_lease"]
+
+    def trial_account_lease(self, trial_id: str) -> str | None:
+        """Account lease id of the trial's current attempt, without parsing task labels."""
+        row = self._db.query_one("SELECT account_lease FROM trials WHERE id = ?", [trial_id])
+        return row["account_lease"] if row is not None else None
 
     def trials(
         self,
@@ -536,14 +612,15 @@ class Repo:
         if arm is not None:
             clauses.append("arm = ?")
             params.append(arm)
-        sql = "SELECT data FROM trials"
+        sql = "SELECT id, data FROM trials"
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
         sql += " ORDER BY created_seq, id"
         if limit is not None:
             sql += " LIMIT ?"
             params.append(int(limit))
-        return [Trial.model_validate_json(r["data"]) for r in self._db.query(sql, params)]
+        rows = self._db.query(sql, params)
+        return self._trial_cache.parse_many([(str(r["id"]), str(r["data"])) for r in rows])
 
     def trial_exists(self, trial_id: str) -> bool:
         return self._db.query_one("SELECT 1 FROM trials WHERE id = ?", [trial_id]) is not None
@@ -693,10 +770,11 @@ class Repo:
         )
         if found is None:
             return None
+        raw = str(found["data"])
         return QueuedTrial(
-            trial=Trial.model_validate_json(found["data"]),
+            trial=self._trial_cache.parse(row.id, raw),
             labels=json.loads(found["task_labels"]),
-            raw=str(found["data"]),
+            raw=raw,
             position=row.position,
         )
 

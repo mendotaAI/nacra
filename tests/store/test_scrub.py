@@ -1318,3 +1318,41 @@ def test_redact_pct_handles_several_hits_and_wide_forms() -> None:
     assert scrubber.scan_bytes(redacted.encode(), [_PCT_CANARY]) == []
     plain = "no escapes here, 50% off"
     assert scrubber.redact(plain, [_PCT_CANARY]) == plain
+
+
+def test_re2_prefilter_matches_pure_python_fallback_on_large_files(
+    make_trial_dir: MakeTrialDir, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Buffers past the combined-RE2 threshold (64 KiB) with binary NULs, UTF-16/32 canaries,
+    percent-encoded canaries and dense benign anchors must report the exact same findings and
+    offsets with RE2 enabled as with the pure-Python fallback."""
+    from nacra.store import scrub as scrub_module
+
+    canaries = [
+        Canary(name="acc:k1", value=SecretStr("sk-live-FAKEcanary01AbCdEfGhIjKlMn")),
+        Canary(name="acc:k2", value=SecretStr("secret/with+slash&pct%20+café")),
+    ]
+    pad = b"A" * 80_000 + b"\x00\xff\xfe"
+    root = make_trial_dir(
+        files={
+            "output/raw.log": pad + b"sk-live-FAKEcanary01AbCdEfGhIjKlMn",
+            "output/upper.log": pad + b"SK-LIVE-FAKECANARY01ABCDEFGHIJKLMN",
+            "output/u16.log": pad + "sk-live-FAKEcanary01AbCdEfGhIjKlMn".encode("utf-16-le"),
+            "output/u32.log": pad + "sk-live-FAKEcanary01AbCdEfGhIjKlMn".encode("utf-32-be"),
+            "output/pct_hit.log": pad + b"sk-live-FAKE%63anary01AbCdEfGhIjKlMn",
+            "output/pct_clean.log": pad + b"hello%20world%20%20",
+            "output/dense_bearer.log": (b"Authorization: none\n" * 4000)
+            + b"Authorization: Bearer AbCdEf1234567890GhIjKlMnOpQr\n",
+            "output/dense_openai.log": (b"sk-test-short " * 5000)
+            + b"sk-proj-AbCdEf1234567890GhIjKlMnOpQrStUvWxYz\n",
+            "output/slack.log": pad + b"xoxb-1234567890-a\n",
+            "output/jwt.log": pad
+            + b"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0."
+            + b"SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c\n",
+        }
+    )
+    fast = CanaryScrubber(patterns=EXTENDED_PATTERNS).scan(root, canaries)
+    monkeypatch.setattr(scrub_module, "_re2", None)
+    fallback = CanaryScrubber(patterns=EXTENDED_PATTERNS).scan(root, canaries)
+    assert fast == fallback
+    assert not fast.clean and len(fast.findings) >= 9

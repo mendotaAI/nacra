@@ -515,3 +515,48 @@ def test_the_policies_of_one_check_share_one_deadline(
     assert "policy_eval_timeout_s" in (first.error or "")
     assert second.value is None and "policy_eval_timeout_s" in (second.error or "")
     assert hurried.placement([slow, cheap], {}).eligible is False
+
+
+def test_compiled_fast_evaluator_matches_interpreted_runner(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The compiled AST fast path must match cel-python's interpreted runner on values, cross-type
+    comparisons, has() error absorption, commutative logical operators, ternary short-circuiting
+    and error cases."""
+    from nacra.policy import cel
+
+    ctx = {
+        "host": cel.to_cel({"free_slots": 4, "facts": {"work_disk": {"fsync_p99_ms": 1.2}}}),
+        "task": cel.to_cel({"labels": {"suite": "bench"}, "author": "alice"}),
+        "params": cel.to_cel({"x": 1, "y": 0.5}),
+        "principal": cel.to_cel({"user": "bob", "is_agent": False}),
+    }
+    arm_fn = {"arm": cel.arm_function({"model-a": cel.to_cel({"genuine": 4, "genuine_pass_rate": 0.5})})}
+    expressions = [
+        'host.facts.work_disk.fsync_p99_ms < 5.0 && host.free_slots > 0 && task.labels["suite"] == "bench"',
+        'arm("model-a").genuine > 0 && arm("model-a").genuine_pass_rate <= params.x',
+        "has(task.author) && !has(task.missing) && !has(nope.field) && !has((1 / 0).x)",
+        "params.x == 1.0 && params.y < params.x && 1u < 1.5 && params.x != 2.0",
+        "false && (1 / 0 == 0)",
+        "(1 / 0 == 0) && false",
+        "true || (1 / 0 == 0)",
+        "(1 / 0 == 0) || true",
+        'principal.is_agent ? "owner" : "controller"',
+        'task.labels["suite"].contains("en") && task.labels["suite"].startsWith("be")',
+        "1 + 2 * 3 - 4 / 2 % 2 == 7",
+        "missing_var == 1",
+        "1 / 0 == 1",
+    ]
+    for source in expressions:
+        ast = cel.parse(source)
+        assert cel._get_fast(ast) is not None, source
+        try:
+            fast_res: tuple[str, object] = ("ok", cel.run(ast, ctx, arm_fn))
+        except cel.CELEvalError as exc:
+            fast_res = ("err", type(exc))
+
+        monkeypatch.setattr(cel, "_get_fast", lambda _a: None)
+        try:
+            slow_res: tuple[str, object] = ("ok", cel.run(ast, ctx, arm_fn))
+        except cel.CELEvalError as exc:
+            slow_res = ("err", type(exc))
+        monkeypatch.undo()
+        assert fast_res == slow_res, (source, fast_res, slow_res)

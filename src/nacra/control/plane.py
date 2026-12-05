@@ -31,7 +31,7 @@ from nacra.control.eventlog import SqliteEventLog
 from nacra.control.leases import SqliteLeaseManager
 from nacra.control.oplog import SqliteOpLedger
 from nacra.control.projector import Projector
-from nacra.control.repo import CampaignSpend, Repo, SpendWindow
+from nacra.control.repo import CampaignSpend, Repo, SpendWindow, TrialParseCache
 from nacra.control.scheduler import Scheduler
 from nacra.control.sessions import bind_session, note_human_token_use
 from nacra.core.api import TokenIssued
@@ -127,11 +127,12 @@ class ControlPlane:
             synchronous=config.server.db_synchronous,
             clock=self.clock,
         )
-        self.projector = Projector()
+        self._trial_cache = TrialParseCache()
+        self.projector = Projector(trial_cache=self._trial_cache)
         self.events = SqliteEventLog(self.db, self.clock, apply=self.projector.apply)
         self.ops = SqliteOpLedger(self.db, self.clock)
         self.leases = SqliteLeaseManager(self.db, self.clock)
-        self.repo = Repo(self.db)
+        self.repo = Repo(self.db, trial_cache=self._trial_cache)
         if self.db.meta(SPEND_BACKFILL_KEY) is None:  # a home created before token_spend existed
             self.projector.backfill_spend(self.db)
         self.spend = SpendWindow(self.db)  # max_usd_per_day: the reported cost of the last 24 hours

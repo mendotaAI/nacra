@@ -982,14 +982,18 @@ class ControlService:
                 " ON CONFLICT(host) DO UPDATE SET last_seen = excluded.last_seen",
                 (host_id, format_ts(self._now())),
             )
-            host = self._repo.host(host_id)
-            if host is not None and host.state is HostState.OFFLINE:
-                self._plane.events.append(
-                    K.HOST_ONLINE,
-                    principal=self._worker_principal(host_id),
-                    data={"host": host.id, "name": host.name, "drained": host.drained},
-                    subject=host.id,
-                )
+            row = conn.execute(
+                "SELECT json_extract(data, '$.state') AS state FROM hosts WHERE id = ?", (host_id,)
+            ).fetchone()
+            if row is not None and row["state"] == HostState.OFFLINE.value:
+                host = self._repo.host(host_id)
+                if host is not None and host.state is HostState.OFFLINE:
+                    self._plane.events.append(
+                        K.HOST_ONLINE,
+                        principal=self._worker_principal(host_id),
+                        data={"host": host.id, "name": host.name, "drained": host.drained},
+                        subject=host.id,
+                    )
 
     def _paused(self) -> tuple[bool, str]:
         return self._repo.paused()
@@ -6042,6 +6046,17 @@ class ControlService:
                 trial_state=TrialState.CANCELLED.value,
             )
 
+    def _renew_trial_lease(self, trial: Trial, lease_id: str, epoch: int) -> Lease:
+        """Check and renew the trial's live lease in one SQL read/update inside the active tx."""
+        resource = resource_for(LeaseKind.TRIAL, trial.id)
+        self._raise_if_cancelled_for_holder(trial, lease_id, epoch)
+        lease = self._leases.renew(lease_id, epoch, holder=self.principal)
+        if trial.lease_id != lease_id or trial.lease_epoch != epoch or trial.state not in ACTIVE_TRIAL_STATES:
+            raise LeaseLost(
+                lease_id, resource=resource, epoch=epoch, current_epoch=self._leases.current_epoch(resource)
+            )
+        return lease
+
     def heartbeat(
         self, trial: str, lease_id: str, epoch: int, phase: TrialPhase | None = None, message: str = ""
     ) -> Lease:
@@ -6050,9 +6065,9 @@ class ControlService:
 
         def body(ctx: _Ctx) -> Lease:
             t = self._repo.require_trial(trial)
-            holder = self._check_trial_lease(t, lease_id, epoch).holder
-            lease = self._leases.renew(lease_id, epoch)
-            _, account_lease = self._repo.trial_extra(t.id)
+            lease = self._renew_trial_lease(t, lease_id, epoch)
+            holder = lease.holder
+            account_lease = self._repo.trial_account_lease(t.id) if t.account is not None else None
             if account_lease:
                 current = self._leases.get(account_lease)
                 if current is not None and self._leases.state(account_lease) == "active":
@@ -6091,8 +6106,7 @@ class ControlService:
 
         def check(ctx: _Ctx) -> Trial:
             t = self._repo.require_trial(trial)
-            self._check_trial_lease(t, lease_id, epoch)
-            self._leases.renew(lease_id, epoch)
+            self._renew_trial_lease(t, lease_id, epoch)
             return t
 
         t = self._act("upload_targets", check)

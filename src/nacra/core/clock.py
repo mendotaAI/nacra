@@ -26,7 +26,8 @@ def format_ts(dt: datetime) -> str:
     """
     if dt.tzinfo is None:
         raise ValueError("naive datetime; Nacra timestamps must be timezone-aware UTC")
-    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    utc = dt if dt.tzinfo is UTC else dt.astimezone(UTC)
+    return utc.isoformat(timespec="microseconds")[:-6] + "Z"
 
 
 def human_ts(value: datetime | str) -> str:
@@ -36,15 +37,16 @@ def human_ts(value: datetime | str) -> str:
     dt = parse_ts(value) if isinstance(value, str) else value
     if dt.tzinfo is None:
         raise ValueError("naive datetime; Nacra timestamps must be timezone-aware UTC")
-    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    utc = dt if dt.tzinfo is UTC else dt.astimezone(UTC)
+    return utc.isoformat(timespec="seconds")[:-6] + "Z"
 
 
 def parse_ts(text: str) -> datetime:
     """Inverse of :func:`format_ts`; also accepts any ISO 8601 string with an offset."""
-    dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    dt = datetime.fromisoformat(text)
     if dt.tzinfo is None:
         raise ValueError(f"timestamp without timezone: {text!r}")
-    return dt.astimezone(UTC)
+    return dt if dt.tzinfo is UTC else dt.astimezone(UTC)
 
 
 @runtime_checkable
