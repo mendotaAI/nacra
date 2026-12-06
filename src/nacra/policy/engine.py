@@ -101,6 +101,11 @@ def _denial_fix(policy: Policy) -> str:
     return f"{policy.fix} (fix from policy {policy.name!r}, written by {writer})"
 
 
+_VERIFIED_HASH_LOCK = threading.Lock()
+_VERIFIED_HASHES: dict[tuple[str, str], None] = {}
+_VERIFIED_HASHES_MAX = 2048
+
+
 class CelPolicyEngine:
     """Evaluates user policies with cel-python. Thread-safe; parsed policies are cached by hash.
 
@@ -206,10 +211,18 @@ class CelPolicyEngine:
 
     @staticmethod
     def _verify_hash(policy: Policy) -> None:
+        key = (policy.source, policy.hash)
+        with _VERIFIED_HASH_LOCK:
+            if key in _VERIFIED_HASHES:
+                return
         if policy_hash(policy.source) != policy.hash:
             raise InvalidRequest(
                 f"policy {policy.name!r}: hash does not match its source", policy=policy.name
             )
+        with _VERIFIED_HASH_LOCK:
+            if len(_VERIFIED_HASHES) >= _VERIFIED_HASHES_MAX:
+                _VERIFIED_HASHES.pop(next(iter(_VERIFIED_HASHES)))
+            _VERIFIED_HASHES[key] = None
 
     def _ast(self, policy: Policy) -> lark.Tree:
         self._verify_hash(policy)

@@ -1,11 +1,11 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.14'",
     "python_full_version == '3.13.*'",
     "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
-    "python_full_version < '3.12' or (python_full_version == '3.12.*' and sys_platform != 'emscripten')",
+    "(python_full_version < '3.13' and sys_platform != 'emscripten') or (python_full_version < '3.12' and sys_platform == 'emscripten')",
 ]
 
 [[package]]
@@ -742,6 +742,7 @@ dependencies = [
     { name = "cel-python" },
     { name = "duckdb" },
     { name = "fastapi" },
+    { name = "google-re2" },
     { name = "httpx" },
     { name = "mcp" },
     { name = "opendal" },
@@ -766,6 +767,7 @@ requires-dist = [
     { name = "cel-python", specifier = ">=0.5" },
     { name = "duckdb", specifier = ">=1.1" },
     { name = "fastapi", specifier = ">=0.115" },
+    { name = "google-re2", specifier = ">=1.1" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "opendal", specifier = ">=0.46" },

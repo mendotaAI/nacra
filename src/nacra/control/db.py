@@ -403,6 +403,10 @@ _TRIAL_INDEXES = """
 CREATE INDEX IF NOT EXISTS trials_queued_scan ON trials(
     campaign, priority DESC, created_seq, id, arm, task, task_version, task_labels, launcher, launcher_token
 ) WHERE state = 'queued';
+-- per-campaign arm/task counts (Repo.arm_counts / arm_counts_by_task) from this covering index alone
+CREATE INDEX IF NOT EXISTS trials_campaign_counts ON trials(
+    campaign, arm, task, verdict, state
+) WHERE state != 'cancelled';
 """
 
 TRIAL_COLUMNS: tuple[tuple[str, str, str], ...] = (

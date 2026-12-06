@@ -36,6 +36,7 @@ dependencies = [
   "blake3>=1.0",            # digests, op ids, event hash chain, CAS keys
   "pyzstd>=0.16",           # seekable zstd bundles (SeekableZstdFile)
   "cel-python>=0.5",        # CEL policy engine (import celpy)
+  "google-re2>=1.1",        # one-pass secret-scrub prefilter (store/scrub.py); cel-python needs it too
   "duckdb>=1.1",            # catalog queries
   "pyarrow>=17",            # Parquet catalog tables
   "opendal>=0.46",          # blob backends: fs, S3, R2, B2, GCS, ...

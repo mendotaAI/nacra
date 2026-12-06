@@ -12,12 +12,15 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from nacra.control import kinds as ck
 from nacra.control.db import PROJECTION_TABLES, SPEND_BACKFILL_KEY, Database, dumps, recorded_cost
 from nacra.control.eventlog import event_from_row
 from nacra.control.reconciler import build_trial_spec
+
+if TYPE_CHECKING:
+    from nacra.control.repo import TrialParseCache
 from nacra.core.bundle import BundleRef
 from nacra.core.clock import format_ts, parse_ts
 from nacra.core.events import EventKind as K
@@ -72,7 +75,8 @@ def apply_verdict_record(trial: Trial, record: VerdictRecord) -> Trial:
 
 
 class Projector:
-    def __init__(self) -> None:
+    def __init__(self, *, trial_cache: TrialParseCache | None = None) -> None:
+        self._trial_cache = trial_cache
         self._handlers: dict[str, Handler] = {
             ck.USER_CREATED: self._user_created,
             ck.TOKEN_CREATED: self._token_created,
@@ -191,16 +195,21 @@ class Projector:
     def _json(model: Any) -> str:
         return dumps(model.model_dump(mode="json"))
 
-    @staticmethod
-    def load_trial(conn: sqlite3.Connection, trial_id: str) -> Trial | None:
+    def load_trial(self, conn: sqlite3.Connection, trial_id: str) -> Trial | None:
         row = conn.execute("SELECT data FROM trials WHERE id = ?", (trial_id,)).fetchone()
-        return Trial.model_validate_json(row["data"]) if row else None
+        if not row:
+            return None
+        raw = str(row["data"])
+        if self._trial_cache is not None:
+            return self._trial_cache.parse(trial_id, raw)
+        return Trial.model_validate_json(raw)
 
     def _save_trial(self, conn: sqlite3.Connection, trial: Trial, event: Event, **cols: Any) -> Trial:
         trial = trial.model_copy(update={"version": trial.version + 1, "updated_at": event.ts})
-        trial = Trial.model_validate(trial.model_dump())  # re-check invariants (reward vs verdict)
+        trial._reward_only_when_genuine()
+        raw = self._json(trial)
         sets = ["data = ?", "state = ?", "verdict = ?", "host = ?"]
-        params: list[Any] = [self._json(trial), trial.state.value, trial.verdict.value, trial.host]
+        params: list[Any] = [raw, trial.state.value, trial.verdict.value, trial.host]
         for name, value in cols.items():
             sets.append(f"{name} = ?")
             params.append(value)
@@ -210,6 +219,8 @@ class Projector:
                 " WHERE c.name = trials.campaign), priority)"
             )
         conn.execute(f"UPDATE trials SET {', '.join(sets)} WHERE id = ?", (*params, trial.id))  # noqa: S608
+        if self._trial_cache is not None:
+            self._trial_cache.put(trial.id, raw, trial)
         return trial
 
     def _cooldown(self, conn: sqlite3.Connection, event: Event, cooldown: dict[str, Any] | None) -> None:

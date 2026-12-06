@@ -78,12 +78,30 @@ def resource_for(kind: LeaseKind, name: str, slot: int | None = None) -> str:
     return f"{_PREFIX[kind]}{name}"
 
 
+_PRINCIPAL_CACHE_MAX = 512
+_principal_cache_lock = threading.Lock()
+_principal_cache: dict[str, Principal] = {}
+
+
+def _parse_principal(raw: str) -> Principal:
+    with _principal_cache_lock:
+        cached = _principal_cache.get(raw)
+    if cached is not None:
+        return cached
+    principal = Principal.model_validate_json(raw)
+    with _principal_cache_lock:
+        if raw not in _principal_cache and len(_principal_cache) >= _PRINCIPAL_CACHE_MAX:
+            _principal_cache.pop(next(iter(_principal_cache)))
+        _principal_cache[raw] = principal
+    return principal
+
+
 def _lease_from_row(row: sqlite3.Row) -> Lease:
     return Lease(
         id=row["id"],
         kind=LeaseKind(row["kind"]),
         resource=row["resource"],
-        holder=Principal.model_validate(json.loads(row["holder"])),
+        holder=_parse_principal(row["holder"]),
         epoch=row["epoch"],
         ttl_s=row["ttl_s"],
         acquired_at=parse_ts(row["acquired_at"]),
@@ -377,34 +395,25 @@ class SqliteLeaseManager:
             )
         return lease
 
-    def check(self, lease_id: str, epoch: int, holder: Principal | None = None) -> Lease:
-        """The lease if ``(lease_id, epoch)`` is the live grant of its resource, else ``LeaseLost``.
-
-        ``holder``: the caller must also hold the lease (same user and same token, see
-        :func:`same_token`). Lease ids and epochs are not secrets (events and trial rows show them), so
-        every write made under a worker's lease passes its caller here. A caller that is not the holder
-        gets the same ``LeaseLost`` as for an unknown lease, which says nothing about the lease.
-
-        While the database refuses writes no renewal can be written, so a lease that was still live
-        when writes began failing (or when a freeze began whose extension was the write that
-        failed, :meth:`extend_for_pause`) and is past its expiry now is not judged by the clock: the
-        call gets the database's ``Unavailable`` (``reason: disk``), the error its write would get,
-        and once writes work again the lease is compensated for that time
-        (:meth:`compensate_write_failures`) before it is checked. A lease already due then is
-        ``LeaseLost`` as usual, also while writes fail: this check writes nothing then, and the
-        service judges the caller's lease here when the sweep that would expire such a due lease
-        fails (``ControlService._sweep``), instead of answering the sweep's ``Unavailable``."""
+    def _check_row(
+        self, lease_id: str, epoch: int, holder: Principal | None = None
+    ) -> tuple[Lease, sqlite3.Row]:
         if self._db.has_write_gap and self._db.write_failure is None:  # writes work again: a
             # renewal missed while they failed is not the holder's
             with self._db.tx() as conn:
                 self.compensate_write_failures(conn, self._clock.now())
-        row = self._db.query_one("SELECT * FROM leases WHERE id = ?", [lease_id])
+        row = self._db.query_one(
+            "SELECT l.*, COALESCE(e.epoch, 0) AS current_epoch"
+            " FROM leases l LEFT JOIN lease_epochs e ON e.resource = l.resource"
+            " WHERE l.id = ?",
+            [lease_id],
+        )
         if row is None:
             raise LeaseLost(lease_id, "unknown lease", epoch=epoch)
         lease = _lease_from_row(row)
         if holder is not None and not same_token(lease.holder, holder):
             raise LeaseLost(lease_id, "unknown lease", epoch=epoch)
-        current = self.current_epoch(lease.resource)
+        current = int(row["current_epoch"])
         if holder is not None and row["state"] == "expired" and lease.epoch == epoch:
             # the holder learns why: a sweep expired it (round 11, C19); others learn nothing
             raise LeaseLost(
@@ -433,6 +442,26 @@ class SqliteLeaseManager:
             raise LeaseLost(
                 lease_id, "lease expired", resource=lease.resource, epoch=epoch, current_epoch=current
             )
+        return lease, row
+
+    def check(self, lease_id: str, epoch: int, holder: Principal | None = None) -> Lease:
+        """The lease if ``(lease_id, epoch)`` is the live grant of its resource, else ``LeaseLost``.
+
+        ``holder``: the caller must also hold the lease (same user and same token, see
+        :func:`same_token`). Lease ids and epochs are not secrets (events and trial rows show them), so
+        every write made under a worker's lease passes its caller here. A caller that is not the holder
+        gets the same ``LeaseLost`` as for an unknown lease, which says nothing about the lease.
+
+        While the database refuses writes no renewal can be written, so a lease that was still live
+        when writes began failing (or when a freeze began whose extension was the write that
+        failed, :meth:`extend_for_pause`) and is past its expiry now is not judged by the clock: the
+        call gets the database's ``Unavailable`` (``reason: disk``), the error its write would get,
+        and once writes work again the lease is compensated for that time
+        (:meth:`compensate_write_failures`) before it is checked. A lease already due then is
+        ``LeaseLost`` as usual, also while writes fail: this check writes nothing then, and the
+        service judges the caller's lease here when the sweep that would expire such a due lease
+        fails (``ControlService._sweep``), instead of answering the sweep's ``Unavailable``."""
+        lease, _ = self._check_row(lease_id, epoch, holder=holder)
         return lease
 
     def _expired_by_refused_writes(self, lease: Lease) -> Unavailable | None:
@@ -446,7 +475,7 @@ class SqliteLeaseManager:
             return None
         return refused
 
-    def renew(self, lease_id: str, epoch: int) -> Lease:
+    def renew(self, lease_id: str, epoch: int, holder: Principal | None = None) -> Lease:
         """Extend by the lease TTL. A renewal more than a TTL after the previous one (the lease lived
         on through restart grace, a freeze extension or the compensation for refused writes) ends a
         gap: the lease keeps that previous renewal as ``gap_renewed_at`` and this one as
@@ -456,10 +485,7 @@ class SqliteLeaseManager:
         replaces it (the worker renewed on time after the earlier gap, so that one did not fence
         it), and an on-time renewal a TTL after the gap ended forgets it."""
         with self._db.tx() as conn:
-            lease = self.check(lease_id, epoch)  # compensates for a write failure first
-            row = conn.execute(
-                "SELECT gap_renewed_at, gap_ended_at FROM leases WHERE id = ?", (lease_id,)
-            ).fetchone()
+            lease, row = self._check_row(lease_id, epoch, holder=holder)  # compensates write failures first
             now = self._clock.now()
             expires = now + timedelta(seconds=lease.ttl_s)
             earlier = _live_gap(lease.renewed_at, lease.ttl_s, row["gap_renewed_at"], row["gap_ended_at"])

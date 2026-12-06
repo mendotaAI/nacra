@@ -697,3 +697,37 @@ def test_a_plan_is_made_again_inside_when_a_task_moved_meanwhile(
     assert plan.task_versions["t1"] == moved["t1"]
     assert {p.task_version for p in plan.create if p.task == "t1"} == {moved["t1"]}
     assert inside == [False, True]  # listed again inside, once
+
+
+def test_arm_counts_uses_covering_index_without_temp_btree(env: Env) -> None:
+    """Repo.arm_counts should be answered directly from trials_campaign_counts without touching the
+    table heap or building a temp B-tree for GROUP BY."""
+    plan = [
+        str(r["detail"])
+        for r in env.plane.db.query(
+            "EXPLAIN QUERY PLAN SELECT arm, task, verdict, state IN ('failed', 'quarantined') AS ended,"
+            " state, COUNT(*) AS n FROM trials WHERE campaign = 'camp' AND state != 'cancelled'"
+            " GROUP BY arm, task, verdict, state"
+        )
+    ]
+    assert any("COVERING INDEX trials_campaign_counts" in step for step in plan), plan
+    assert not any("TEMP B-TREE" in step for step in plan), plan
+
+
+def test_trial_parse_cache_revalidates_on_row_change(env: Env) -> None:
+    """The content-keyed TrialParseCache serves unchanged rows without re-parsing and immediately
+    re-parses if the stored JSON changes (including an out-of-band SQLite edit)."""
+    env.task("t1")
+    env.apply(spec(k=2))
+    first = env.plane.repo.trials(campaign="camp")
+    second = env.plane.repo.trials(campaign="camp")
+    assert first == second
+    tid = first[0].id
+    updated = first[0].model_copy(update={"version": first[0].version + 99})
+    with env.plane.db.tx() as conn:
+        conn.execute(
+            "UPDATE trials SET data = ? WHERE id = ?",
+            (env.plane.projector._json(updated), tid),
+        )
+    reloaded = env.plane.repo.require_trial(tid)
+    assert reloaded.version == updated.version
