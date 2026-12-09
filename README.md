@@ -23,7 +23,8 @@
   <a href="#native-adapters">Adapters</a> &bull;
   <a href="#benchmarks">Benchmarks</a> &bull;
   <a href="#documentation">Docs</a> &bull;
-  <a href="#citation">Citation</a>
+  <a href="#citation">Citation</a> &bull;
+  <a href="https://youtu.be/Uf9q-eRN8LM">Demo Video</a>
 </p>
 
 ---
@@ -219,7 +220,7 @@ If you use Nacra in your research or evaluation infrastructure, please cite:
 ```bibtex
 @inproceedings{gao2027nacra,
   title     = {Nacra: Toward Large-Scale, Open-Source Infrastructure for Agent Evaluation and RL Environments},
-  author    = {Gao, Yuan and Li, Junnan and Yi, Yongzhe Kindred and Sha, TianMing and Tang, Yanchuan and Li, Anhao and Liu, Ziqi and Sun, Zhaoting and Yang, Zeren},
+  author    = {Gao, Yuan and Li, Junnan and Yi, Yongzhe Kindred and Sha, TianMing and Tang, Yanchuan and Li, Anhao and Liu, Ziqi and Sun, Zhaoting and Yang, Zeren and Cheng, Zhan},
   year      = {2027},
   note      = {Open-source software: \url{https://github.com/mendotaAI/nacra}}
 }
