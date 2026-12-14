@@ -392,6 +392,24 @@ def test_verifier_without_a_reward_voids_the_trial(tmp_path, make_trial, make_pa
     assert (cls.kind, cls.reason) == (ClassKind.VOID, "verifier-no-reward")
 
 
+def test_failed_verifier_cannot_supply_a_passing_reward(tmp_path, make_trial, make_params, task_dir):
+    _configure(task_dir, grading={"reward_source": "verifier", "pass_threshold": 0.5})
+    (task_dir / "tests" / "verify.py").write_text(
+        "import json\n"
+        "print(json.dumps({'reward': 1.0, 'detail': 'initial grade'}))\n"
+        "raise RuntimeError('verification did not finish')\n"
+    )
+    params = make_params(_trial(make_trial))
+    _, _, collected, cls = _session(_adapter(tmp_path), params)
+    assert collected.outcome.reward is None
+    assert collected.outcome.passed is None
+    assert (cls.kind, cls.reason) == (ClassKind.VOID, "verifier-no-reward")
+    assert "verifier exit 1" in collected.outcome.error
+    out = Path(params.output_dir)
+    assert json.loads((out / "verifier.json").read_text())["reward"] == 1.0
+    assert "verification did not finish" in (out / "verifier.log").read_text()
+
+
 # ---------------------------------------------------------------------- model endpoint and keys
 
 

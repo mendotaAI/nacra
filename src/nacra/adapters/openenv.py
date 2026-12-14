@@ -667,6 +667,8 @@ class OpenEnvAdapter:
             return None, f"verifier did not run: {exc}"
         (out / "verifier.json").write_text(r.stdout or "{}")
         (out / "verifier.log").write_text(r.stderr or "")
+        if r.returncode != 0:
+            return None, f"verifier exit {r.returncode}; see output/verifier.log"
         try:
             data = json.loads(r.stdout)
             reward = data.get("reward")
