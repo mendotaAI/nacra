@@ -363,9 +363,25 @@ def test_cancel_while_the_server_starts_is_not_a_start_failure(tmp_path, make_tr
     adapter.prepare(params)
     threading.Timer(1.0, adapter.cancel).start()
     run = adapter.run(RunParams(timeout_s=60))
+    collected = adapter.collect(CollectParams(output_dir=params.output_dir))
+    cls = adapter.classify(ClassifyParams(outcome=collected.outcome))
     adapter.close()
     assert run.cancelled and not run.timed_out
+    assert collected.outcome.status is OutcomeStatus.CANCELLED
+    assert collected.outcome.reward is None and collected.outcome.passed is None
+    assert (cls.kind, cls.reason, cls.retryable) == (ClassKind.INFRA, "cancelled", False)
     assert not Path(params.output_dir, "seen.json").exists()  # the driver never started
+
+
+def test_cancel_before_server_launch_is_preserved_when_collecting(tmp_path, make_trial, make_params):
+    adapter = _adapter(tmp_path)
+    adapter.on_progress = lambda _: adapter.cancel()
+    params = make_params(_trial(make_trial))
+    _, run, collected, cls = _session(adapter, params)
+    assert run.cancelled and adapter.server is None
+    assert collected.outcome.status is OutcomeStatus.CANCELLED
+    assert collected.outcome.reward is None and collected.outcome.passed is None
+    assert (cls.kind, cls.reason, cls.retryable) == (ClassKind.INFRA, "cancelled", False)
 
 
 # ------------------------------------------------------------------------------------ verifier

@@ -477,7 +477,9 @@ class OpenEnvAdapter:
             "openenv.reward_mode": g.get("reward_mode", "final"),
             "openenv.pass_threshold": g.get("pass_threshold"),
         }
-        if facts.get("timed_out") or facts.get("cancelled"):
+        # Startup cancellation returns before the episode's final facts are recorded.
+        cancelled = facts.get("cancelled", self.cancelled.is_set())
+        if facts.get("timed_out") or cancelled:
             # stopped by us: whatever the driver streamed so far stays in trajectory.jsonl, but no
             # grade (the worker commits status timeout with a PENDING verdict)
             status = OutcomeStatus.TIMEOUT if facts.get("timed_out") else OutcomeStatus.CANCELLED
