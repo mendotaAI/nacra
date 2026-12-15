@@ -2495,7 +2495,9 @@ uncounted release by naming one; the built-in in-process `command` adapter is no
 infinity); a `collect` result that does not validate is committed as `infra/invalid-outcome` (not
 retried). The control plane adds commit warnings (never decisions) when `passed` contradicts a 0/1
 `reward`, a non-completed outcome sets `passed`, or a completed outcome comes with an `exit_code`
-that says the program was ended by a signal (negative), or a stopped (`timeout` or `cancelled`)
+that says the program was ended by a signal (negative), or a completed pass comes with a non-zero
+`exit_code` (the program went wrong after it wrote its result; a failure with one is a test runner's
+convention and does not warn), or a stopped (`timeout` or `cancelled`)
 outcome whose adapter-reported status (`metrics["reported.status"]`) was `completed`, a
 `metrics["cost_usd"]` above `COST_USD_MAX` (1e9 USD, recorded at that bound: section 4) or one that
 is not a positive finite number other than 0 (counted as nothing: section 4), or an `ok`
@@ -2618,7 +2620,12 @@ supervisor reports the program's exit status to the worker before it exits
 (`ManagedProcess.reported_status`); a run whose supervisor ended without that report was killed
 with it (`ManagedProcess.supervisor_lost`: the supervisor was SIGKILLed, so the status the worker
 saw is the supervisor's): status `error`, the program's report kept only in `reported.*`, and
-`infra/supervisor-lost` (retryable), so a `result.json` written early never becomes a pass. `infra`/`void` set by
+`infra/supervisor-lost` (retryable), so a `result.json` written early never becomes a pass. A
+`status` in the file is the program's own declaration and wins over its exit code, which the
+outcome records next to it: a failure may come with a non-zero exit (a test runner exits 1 when a
+test fails); a completed pass with one gets a commit warning and is held for a human by the example
+confirm and verdict policies (`confirm_completed.cel`, `genuine_needs_ok_outcome.cel`), the adapter
+deciding nothing. A program writes `result.json` last and exits 0 after a pass. `infra`/`void` set by
 the program map to the corresponding classification (`infra: "quota"` reports a provider quota
 failure; its `error` text may give the reset time), under the rule of an RPC adapter's classify
 reasons: stripped of surrounding whitespace and format or unassigned characters (`" quota\u200b"`

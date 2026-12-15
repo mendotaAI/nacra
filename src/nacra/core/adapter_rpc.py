@@ -342,7 +342,11 @@ class CommandResultFile(OpenModel):
     vars.
 
     If the file is missing or invalid the outcome is ``status=error``. Exit code 0 with a valid file
-    and no ``status`` means ``completed``.
+    and no ``status`` means ``completed``. A ``status`` in the file is the program's own declaration
+    and wins over its exit code, which the outcome records next to it: a failure may come with a
+    non-zero exit (a test runner exits 1 when a test fails), but a pass with one gets a commit warning,
+    and the example confirm and verdict policies hold it for a human. Write ``result.json`` last and
+    exit 0 after a pass.
     """
 
     status: Literal["completed", "error", "timeout"] | None = None

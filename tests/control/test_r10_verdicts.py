@@ -111,6 +111,40 @@ def test_a_bound_verdict_policy_keeps_a_confirmed_genuine_without_reward_a_propo
     assert not [w for w in done.warnings if "outcome-derived" in w]
 
 
+@pytest.mark.parametrize("bound", [{"confirm": ["confirm_completed"]}, None])
+def test_the_example_policies_hold_a_pass_with_a_non_zero_exit_for_a_human(real_env: Env, bound) -> None:
+    """A completed pass whose program exited non-zero stays a proposal (with a commit warning); a
+    failure with a non-zero exit, and a pass with a clean exit, are confirmed as before. ``bound``
+    None binds the verdict policy too."""
+    env = real_env
+    env.task("t1")
+    _example(env, "genuine_needs_ok_outcome")
+    _example(env, "confirm_completed")
+    policies = bound or {"verdict": ["genuine_needs_ok_outcome"], "confirm": ["confirm_completed"]}
+    env.apply_as_human(spec(k=3, policies=policies))
+    host = env.host(slots=3)
+
+    crashed = _commit(
+        env, Outcome(status=OutcomeStatus.COMPLETED, passed=True, reward=1.0, exit_code=1), host
+    )
+    trial = env.plane.repo.require_trial(crashed.result.id)
+    assert trial.verdict is Verdict.PENDING and trial.reward is None
+    assert trial.proposal is not None and trial.proposal.verdict is Verdict.GENUINE_PASS
+    assert not trial.proposal.ratified
+    assert any("passed=true although the program exited 1" in w for w in crashed.warnings)
+
+    failed = _commit(
+        env, Outcome(status=OutcomeStatus.COMPLETED, passed=False, reward=0.0, exit_code=1), host
+    )
+    trial = env.plane.repo.require_trial(failed.result.id)
+    assert trial.verdict is Verdict.GENUINE_FAIL and trial.reward == 0.0
+    assert not [w for w in failed.warnings if "although the program exited" in w]
+
+    clean = _commit(env, Outcome(status=OutcomeStatus.COMPLETED, passed=True, reward=1.0, exit_code=0), host)
+    trial = env.plane.repo.require_trial(clean.result.id)
+    assert trial.verdict is Verdict.GENUINE_PASS and trial.reward == 1.0
+
+
 # ======================================================================================= C04
 
 

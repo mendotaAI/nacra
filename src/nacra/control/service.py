@@ -574,6 +574,14 @@ def _outcome_warnings(
             f"{trial}: outcome status completed although the program was ended by signal "
             f"{-outcome.exit_code}; a result it wrote before that may not be its final one"
         )
+    elif outcome.status is OutcomeStatus.COMPLETED and outcome.passed is True and outcome.exit_code:
+        # A failure with a non-zero exit is a test runner's convention (pytest exits 1 when a test
+        # fails); a pass with one is a program that went wrong after it wrote its result.
+        warnings.append(
+            f"{trial}: outcome status completed with passed=true although the program exited "
+            f"{outcome.exit_code}; a result it wrote before that may not be its final one (examples/"
+            "policies/confirm_completed.cel and genuine_needs_ok_outcome.cel need a clean exit for a pass)"
+        )
     # reported.status is the record of a run that was stopped: the built-in adapters write it from
     # their result after they stop a run, and move a program's own metric of that name to
     # adapter.reported.status (round 6, C25); the worker does the same for an RPC adapter, on a run

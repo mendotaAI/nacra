@@ -998,7 +998,21 @@ def test_a_completed_outcome_from_a_program_ended_by_a_signal_warns() -> None:
     (warning,) = _outcome_warnings("tr_x", killed)
     assert "ended by signal 9" in warning
     assert _outcome_warnings("tr_x", killed.model_copy(update={"exit_code": 0})) == []
-    assert _outcome_warnings("tr_x", killed.model_copy(update={"exit_code": 1})) == []
+    assert _outcome_warnings("tr_x", killed.model_copy(update={"exit_code": None})) == []
+
+
+def test_a_completed_pass_from_a_program_that_exited_non_zero_warns() -> None:
+    """A pass with a non-zero exit warns (the program went wrong after it wrote its result); a
+    failure with one does not (a test runner exits 1 when a test fails). A warning, never a decision."""
+    from nacra.control.service import _outcome_warnings
+
+    crashed = Outcome(status=OutcomeStatus.COMPLETED, passed=True, reward=1.0, exit_code=1)
+    (warning,) = _outcome_warnings("tr_x", crashed)
+    assert "passed=true although the program exited 1" in warning
+    failed = crashed.model_copy(update={"passed": False, "reward": 0.0})
+    assert _outcome_warnings("tr_x", failed) == []
+    unknown = crashed.model_copy(update={"passed": None})
+    assert _outcome_warnings("tr_x", unknown) == []
 
 
 def test_a_stopped_run_whose_adapter_reported_completed_warns() -> None:

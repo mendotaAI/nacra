@@ -1,7 +1,10 @@
 // hook: verdict
 // description: Example only. A GENUINE_PASS or GENUINE_FAIL verdict needs an outcome that completed
 // description: (status completed, not error, timeout or cancelled), that carries a reward and that
-// description: the adapter classified ok; anything else is VOID or INFRA with a reason.
-// fix: Propose VOID or INFRA with a reason instead (the outcome did not complete, has no reward, or the adapter classified this trial as not counting), or remove this policy from the campaign.
+// description: the adapter classified ok; a GENUINE_PASS also needs a clean exit (a program that
+// description: reports a pass and then exits non-zero failed after writing it). Anything else is VOID
+// description: or INFRA with a reason.
+// fix: Propose VOID or INFRA with a reason instead (the outcome did not complete, has no reward, the program exited non-zero after reporting a pass, or the adapter classified this trial as not counting), or remove this policy from the campaign.
 !(transition.to in ["GENUINE_PASS", "GENUINE_FAIL"])
-  || (classification.kind == "ok" && outcome.status == "completed" && has(outcome.reward))
+  || (classification.kind == "ok" && outcome.status == "completed" && has(outcome.reward)
+      && (transition.to != "GENUINE_PASS" || !has(outcome.exit_code) || outcome.exit_code == 0))

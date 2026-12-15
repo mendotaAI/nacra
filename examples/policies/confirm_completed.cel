@@ -1,4 +1,8 @@
 // hook: confirm
-// description: Example only. Ratify the outcome-derived verdict automatically when the harness completed.
+// description: Example only. Ratify the outcome-derived verdict automatically when the harness completed,
+// description: and, for a pass, exited cleanly: a program that reports a pass and then exits non-zero
+// description: (it failed after writing its result) waits for a human. A failure may exit non-zero, as a
+// description: test runner exits 1 when a test fails. An adapter that reports no exit code is not held back.
 // fix: Review the trial and ratify or re-propose its verdict by hand.
 outcome.status == "completed"
+  && (!has(outcome.passed) || !outcome.passed || !has(outcome.exit_code) || outcome.exit_code == 0)
