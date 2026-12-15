@@ -342,7 +342,10 @@ class CommandResultFile(OpenModel):
     vars.
 
     If the file is missing or invalid the outcome is ``status=error``. Exit code 0 with a valid file
-    and no ``status`` means ``completed``.
+    and no ``status`` means ``completed``. A non-zero exit code may come with a failure
+    (``passed: false``, as a test runner exits 1 when a test fails), but not with a pass or a reward
+    the file does not call a failure: that report is not graded (``status=error``, its values kept as
+    ``reported.*`` metrics, classified ``infra/exit-after-report``, retryable).
     """
 
     status: Literal["completed", "error", "timeout"] | None = None

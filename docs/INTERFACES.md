@@ -2612,13 +2612,18 @@ Harbor's `result.json` files the same way (`harbor result.json unreadable: <why>
 gave it), so its outcome-derived verdict is PENDING (the Harbor adapter does the same for a run it
 stopped). Metrics of those names the program wrote itself move to `adapter.reported.status`,
 `.passed` and `.reward` on every run (as the worker moves an RPC adapter's own ones, except on a
-run the adapter stopped and collected as `timeout` itself), so `reported.*` is only the adapter's record of a run it stopped and the
-"stopped but reported completed" commit warning never rests on a program's own metric. The per-trial
+run the adapter stopped and collected as `timeout` itself), so `reported.*` is only the adapter's record of a report it did not
+grade and the "stopped but reported completed" commit warning never rests on a program's own metric. The per-trial
 supervisor reports the program's exit status to the worker before it exits
 (`ManagedProcess.reported_status`); a run whose supervisor ended without that report was killed
 with it (`ManagedProcess.supervisor_lost`: the supervisor was SIGKILLed, so the status the worker
 saw is the supervisor's): status `error`, the program's report kept only in `reported.*`, and
-`infra/supervisor-lost` (retryable), so a `result.json` written early never becomes a pass. `infra`/`void` set by
+`infra/supervisor-lost` (retryable), so a `result.json` written early never becomes a pass. A program
+that exits non-zero may report a failure (`passed: false`, as a test runner exits 1 when a test
+fails), but a pass, or a reward the file does not call a failure, is not graded: status `error`, the
+report kept only in `reported.*`, the error naming the exit code, and `infra/exit-after-report`
+(retryable, as a missing `result.json`; a `void` or `infra` reason in the file still wins), so a
+program that crashes after writing a pass never commits one. `infra`/`void` set by
 the program map to the corresponding classification (`infra: "quota"` reports a provider quota
 failure; its `error` text may give the reset time), under the rule of an RPC adapter's classify
 reasons: stripped of surrounding whitespace and format or unassigned characters (`" quota\u200b"`

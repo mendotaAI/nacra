@@ -399,6 +399,7 @@ class CommandAdapter:
         self._file: CommandResultFile | None = None
         self._result_problem: str | None = None
         self._supervisor_lost = False  # the trial's supervisor was killed before the program ended
+        self._exit_after_report = False  # exited non-zero after result.json reported a pass or reward
         self._quota_patterns: tuple[re.Pattern[str], ...] = ()
         self._trajectory_tag: dict[str, str] = {}  # harness.options.trajectory_format(_version)
         self._trial_id = "?"  # for log lines
@@ -597,7 +598,17 @@ class CommandAdapter:
         # wrote before it was stopped is its self-report, kept in metrics as ``reported.*``. So is a
         # run whose supervisor was killed: the program was cut short by it at an unknown point.
         stopped = (run is not None and (run.cancelled or run.timed_out)) or self._supervisor_lost
-        if self._supervisor_lost:
+        # A program that exits non-zero may still report a failure (a test runner exits 1 when a
+        # test fails), but not a pass or a reward it does not call a failure: it ended at an unknown
+        # point after writing result.json, so that report is not its last word. Kept as reported.*.
+        self._exit_after_report = (
+            not stopped
+            and exit_code not in (0, None)
+            and self._file is not None
+            and self._file.passed is not False
+            and (self._file.passed is True or self._file.reward is not None)
+        )
+        if self._supervisor_lost or self._exit_after_report:
             status = OutcomeStatus.ERROR
         elif run is not None and run.cancelled:
             status = OutcomeStatus.CANCELLED
@@ -621,16 +632,26 @@ class CommandAdapter:
                 if k not in Outcome.model_fields and k not in ("infra", "void")
             }
             # The program's own reported.* metrics move to adapter.reported.* on every run: a
-            # reported.* metric is only ever Nacra's record of a run it stopped (round 6, C25),
-            # which is what the control plane's "stopped but reported completed" warning reads.
-            reported = {"status": self._file.status, "passed": passed, "reward": reward} if stopped else None
+            # reported.* metric is only ever Nacra's record of a report it did not grade (a run it
+            # stopped, round 6 C25, which the control plane's "stopped but reported completed"
+            # warning reads; or a program that exited non-zero after reporting a pass or reward).
+            untrusted = stopped or self._exit_after_report
+            reported = (
+                {"status": self._file.status, "passed": passed, "reward": reward} if untrusted else None
+            )
             metrics = reported_metrics(metrics, reported)
-            if stopped:
+            if untrusted:
                 reward = passed = None
         if self._supervisor_lost:
             error = (
                 f"the trial's process supervisor was killed (exit {exit_code}) before it could report "
                 "the program's status; the program died with it, so its own report is not used"
+            )
+        if self._exit_after_report:
+            claim = "a pass" if self._file is not None and self._file.passed else "a reward"
+            error = (
+                f"exit code {exit_code} after result.json reported {claim}; a program that fails "
+                "after reporting is not graded on that report" + (f" ({error})" if error else "")
             )
         if exit_code not in (0, None) and error is None:
             error = f"exit code {exit_code}"
@@ -669,6 +690,11 @@ class CommandAdapter:
         outcome = params.outcome
         if self._supervisor_lost:  # nothing the program reported is known to be its final word
             return Classification(kind=ClassKind.INFRA, reason="supervisor-lost", retryable=True)
+        file = self._file
+        if self._exit_after_report and file is not None and file.void is None and file.infra is None:
+            # as a missing result.json: no trustworthy result, and the failure may not recur (the
+            # program's own void or infra reason, checked next, still wins)
+            return Classification(kind=ClassKind.INFRA, reason="exit-after-report", retryable=True)
         if self._file is not None and self._file.void is not None:
             return Classification(kind=ClassKind.VOID, reason=_file_reason("void", self._file.void))
         if self._file is not None and self._file.infra is not None:

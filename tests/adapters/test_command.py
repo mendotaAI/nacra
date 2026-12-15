@@ -931,3 +931,70 @@ def test_a_program_reason_with_hidden_characters_or_too_long_falls_back(tmp_path
     _, cls = _collect_only(tmp_path, out)
     assert cls.reason == reason
     assert cls.kind is (ClassKind.INFRA if key == "infra" else ClassKind.VOID)
+
+
+def _report_then_exit(tmp_path: Path, report: dict, code: int | str) -> str:
+    """A program that writes ``report`` as result.json, then exits with ``code`` (an int) or raises
+    (``"raise"``: a crash after reporting, exit 1)."""
+    end = "raise RuntimeError('crashed after reporting')\n" if code == "raise" else f"sys.exit({code})\n"
+    return _script(
+        tmp_path,
+        "import json, os, pathlib, sys\n"
+        f"pathlib.Path(os.environ['NACRA_OUTPUT_DIR'], 'result.json').write_text(json.dumps({report!r}))\n"
+        + end,
+    )
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        {"status": "completed", "passed": True, "reward": 1.0},
+        {"passed": True, "reward": 1.0},
+        {"reward": 1.0},  # a reward it does not call a failure
+        {"status": "completed", "passed": True},
+    ],
+)
+def test_a_program_that_crashes_after_reporting_a_pass_is_not_graded(
+    report, tmp_path, base_env, make_trial, make_params
+):
+    """A pass (or an ungraded reward) in result.json, then a crash: the report is not the program's
+    last word, so no reward reaches the outcome (as an OpenEnv verifier that crashes, PR #5)."""
+    prog = _report_then_exit(tmp_path, report, "raise")
+    run, collected, cls = _full_run(_adapter(tmp_path, base_env), make_params(make_trial(command=[PY, prog])))
+    out = collected.outcome
+    assert run.exit_code == 1
+    assert out.status is OutcomeStatus.ERROR
+    assert out.reward is None and out.passed is None
+    assert out.error.startswith("exit code 1 after result.json reported a")
+    for key in ("status", "passed", "reward"):
+        if report.get(key) is not None:
+            assert out.metrics[f"reported.{key}"] == report[key]
+    assert (cls.kind, cls.reason, cls.retryable) == (ClassKind.INFRA, "exit-after-report", True)
+
+
+@pytest.mark.parametrize(
+    ("report", "status"),
+    [
+        ({"passed": False, "reward": 0.0}, OutcomeStatus.ERROR),  # no status: non-zero exit says error
+        ({"status": "completed", "passed": False, "reward": 0.0}, OutcomeStatus.COMPLETED),
+    ],
+)
+def test_a_program_that_exits_non_zero_with_a_failure_keeps_it(
+    report, status, tmp_path, base_env, make_trial, make_params
+):
+    """A test runner exits 1 when a test fails: a failure reported with a non-zero exit is graded."""
+    prog = _report_then_exit(tmp_path, report, 1)
+    run, collected, cls = _full_run(_adapter(tmp_path, base_env), make_params(make_trial(command=[PY, prog])))
+    out = collected.outcome
+    assert run.exit_code == 1
+    assert out.status is status
+    assert out.passed is False and out.reward == 0.0
+    assert not any(k.startswith("reported.") for k in out.metrics)
+    assert cls.kind is ClassKind.OK
+
+
+def test_a_program_void_reason_wins_over_a_crash_after_reporting(tmp_path, base_env, make_trial, make_params):
+    prog = _report_then_exit(tmp_path, {"passed": True, "reward": 1.0, "void": "bad-task"}, "raise")
+    _, collected, cls = _full_run(_adapter(tmp_path, base_env), make_params(make_trial(command=[PY, prog])))
+    assert collected.outcome.reward is None and collected.outcome.passed is None
+    assert (cls.kind, cls.reason) == (ClassKind.VOID, "bad-task")
