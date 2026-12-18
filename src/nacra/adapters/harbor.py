@@ -600,6 +600,25 @@ def _make_writable(root: Path) -> None:
         path.chmod(mode | stat.S_IWUSR | (stat.S_IXUSR if path.is_dir() else 0))
 
 
+def compose_project_prefixes(output_dir: Path) -> list[str]:
+    """The names of the Harbor trials under ``<output_dir>/harbor/<job>/``, lowercased: Harbor names
+    each trial's compose project after it (``<trial name>__env``), so these find the images a trial
+    run with ``--no-delete`` left (:meth:`~nacra.adapters.process.ContainerReaper.remove_project_images`).
+    Each name carries Harbor's random suffix. Directories are listed, never followed through a symlink."""
+    out: list[str] = []
+    jobs = output_dir / "harbor"
+    try:
+        for job in sorted(jobs.iterdir()):
+            if job.is_symlink() or not job.is_dir():
+                continue
+            for trial in sorted(job.iterdir()):
+                if trial.is_dir() and not trial.is_symlink() and (trial / "config.json").is_file():
+                    out.append(trial.name.lower())
+    except OSError:
+        return out
+    return out
+
+
 class HarborAdapter:
     """Adapter-side implementation of ``nacra-adapter/1`` for Harbor (one trial per process)."""
 

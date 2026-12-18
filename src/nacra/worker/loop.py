@@ -67,6 +67,7 @@ from pydantic import ValidationError
 
 from nacra.adapters.base import REPORTED_METRICS, AdapterError, ProgressFn, reported_metrics, trial_env
 from nacra.adapters.factory import DefaultAdapterFactory
+from nacra.adapters.harbor import compose_project_prefixes
 from nacra.adapters.process import (
     ContainerReaper,
     ProcessJournal,
@@ -639,12 +640,12 @@ class _Janitor:
 
     def __init__(self, reaper: ContainerReaper) -> None:
         self._reaper = reaper
-        self._queue: queue.Queue[str] = queue.Queue()
+        self._queue: queue.Queue[tuple[str, list[str]]] = queue.Queue()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
 
-    def submit(self, trial_id: str) -> None:
-        self._queue.put(trial_id)
+    def submit(self, trial_id: str, projects: Sequence[str] = ()) -> None:
+        self._queue.put((trial_id, list(projects)))
         with self._lock:
             if self._thread is None or not self._thread.is_alive():
                 self._thread = threading.Thread(target=self._loop, name="janitor", daemon=True)
@@ -653,11 +654,13 @@ class _Janitor:
     def _loop(self) -> None:
         while True:
             try:
-                trial_id = self._queue.get(timeout=5.0)
+                trial_id, projects = self._queue.get(timeout=5.0)
             except queue.Empty:
                 return
             try:
                 self._reaper.remove_labelled(trial_id)
+                if projects:  # the harness ran compose down itself: its images are found by project
+                    self._reaper.remove_project_images(projects, trial_id)
             except Exception:
                 log.exception("deferred teardown of trial %s failed", trial_id)
             finally:
@@ -1641,7 +1644,9 @@ class Worker:
             run.heartbeat.stop()
             self._kill_leftovers(run)
             if _defers_teardown(trial):
-                self.janitor.submit(trial.id)  # off the slot: it takes the next trial at once
+                # off the slot: it takes the next trial at once; read the harness's project names now,
+                # before the attempt's output is removed
+                self.janitor.submit(trial.id, compose_project_prefixes(run.spool / "output"))
             else:
                 with contextlib.suppress(Exception):
                     self.reaper.remove_labelled(trial.id)

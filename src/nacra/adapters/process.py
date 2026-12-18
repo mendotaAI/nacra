@@ -1047,6 +1047,46 @@ class ContainerReaper:
                 log.warning("%s rm failed for %s (exit %s)", rt, trial_id, res.returncode)
         return removed
 
+    def remove_project_images(self, prefixes: Sequence[str], trial_id: str) -> None:
+        """Remove the images compose built for projects named after these prefixes (a project equal to
+        one, or starting with ``<prefix>__`` or ``<prefix>-``), when no container is left to find them
+        by: a harness that ran ``compose down`` without removing its images (Harbor's ``--no-delete``)
+        leaves exactly those. The same tag rule as :meth:`_remove_images` applies, so a shared base
+        image is never removed. Prefixes carry the harness's own random trial names."""
+        wanted = [p.lower() for p in prefixes if _COMPOSE_PROJECT.fullmatch(p.lower())]
+        if not wanted:
+            return
+        fmt = '{{.Id}} {{index .Config.Labels "' + _COMPOSE_LABEL + '"}}'
+        for rt in self.runtimes:
+            try:
+                res = self._run(
+                    [rt, "images", "-q", "--no-trunc", "--filter", f"label={_COMPOSE_LABEL}"],
+                    capture_output=True,
+                    text=True,
+                    timeout=self.timeout_s,
+                    check=False,
+                )
+                ids = list(dict.fromkeys(x.strip() for x in (res.stdout or "").splitlines() if x.strip()))
+                if res.returncode != 0 or not ids:
+                    continue
+                info = self._run(
+                    [rt, "image", "inspect", "--format", fmt, *ids],
+                    capture_output=True,
+                    text=True,
+                    timeout=self.timeout_s,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            built: dict[str, str] = {}
+            for line in (info.stdout or "").splitlines():
+                image, _, project = line.strip().partition(" ")
+                if not image or not _COMPOSE_PROJECT.fullmatch(project):
+                    continue
+                if any(project == p or project.startswith((f"{p}__", f"{p}-")) for p in wanted):
+                    built[image] = project
+            self._remove_images(rt, built, trial_id)
+
     def _built_images(self, rt: str, ids: Sequence[str]) -> dict[str, str]:
         """``{image id: compose project}`` for these containers' images, where they carry a project."""
         fmt = '{{.Image}} {{index .Config.Labels "' + _COMPOSE_LABEL + '"}}'
