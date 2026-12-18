@@ -449,6 +449,19 @@ class ControlConfig(NacraModel):
     mcp_require_sub_token: bool = False
 
 
+class SchedulerConfig(NacraModel):
+    """Placement of trials that declare ``harness.resources`` (``core.resources``). A trial without
+    resources counts only against its host's slots."""
+
+    # Memory kept free on every host for its OS and worker: trials are packed into the rest of the
+    # host's memory (facts mem_bytes), and a host whose live MemAvailable (a lease poll's load) does
+    # not cover a trial's memory_mb plus this is not given it.
+    memory_reserve_mb: int = Field(default=1024, ge=0)
+    # How many declared CPUs a host may hold per CPU it has: agent trials mostly wait on a model, so
+    # CPU is oversubscribed; memory never is.
+    cpu_overcommit: float = Field(default=4.0, ge=1.0, le=64.0, allow_inf_nan=False)
+
+
 class PolicyConfig(NacraModel):
     """Home-level policy bindings. ``required`` names policies (by hook) that every campaign uses in
     addition to its spec's own ``policies``; whoever applies a spec cannot drop them, and only a
@@ -594,6 +607,7 @@ class NacraConfig(NacraModel):
     limits: LimitConfig = Field(default_factory=LimitConfig)
     control: ControlConfig = Field(default_factory=ControlConfig)
     policies: PolicyConfig = Field(default_factory=PolicyConfig)
+    scheduler: SchedulerConfig = Field(default_factory=SchedulerConfig)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     # -------------------------------------------------------------------------- derived paths

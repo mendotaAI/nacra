@@ -5700,11 +5700,13 @@ class ControlService:
         now = self._now()
         clock = PolicyTime(self._cfg.limits.policy_request_timeout_s)
         timed_out = False
+        reserved = scheduler.reserved(host.id)  # what the host's active trials declared (core.resources)
         for name in open_groups:
             record = records[name]
             policies = scheduler.bound_policies(record)
             load = scheduler.policy_load(host, policies)  # only when a bound policy names `load`
-            stamp = scheduler.refusal_stamp(host, free, record, policies, load)
+            resources = scheduler.resource_stamp(host, record)  # only when an arm declares resources
+            stamp = scheduler.refusal_stamp(host, free, record, policies, load, resources)
             # placement groups that failed a check they all share (remembered across scans), those
             # of trials whose arm the campaign no longer has (keyed by the trial's own harness), and
             # the launcher tokens a cap holds back now
@@ -5752,6 +5754,7 @@ class ControlService:
                     policies=policies,
                     now=now,
                     clock=clock,
+                    reserved=reserved,
                 )
                 if POLICY_TIME_RULE in placement.violated:
                     timed_out = True  # not decided: the next poll scans this campaign again

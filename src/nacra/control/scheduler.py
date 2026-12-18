@@ -7,6 +7,12 @@ mechanisms only and use ``core.*`` rule ids:
 * ``core.host.state``  the host is draining, or offline (not heard from for
   ``leases.host_offline_after_s``);
 * ``core.slots``       the host has no free slot;
+* ``core.resources``   the trial declares ``harness.resources`` and the host cannot take it: the
+  ``memory_mb`` of its active trials plus this one would pass its memory (facts ``mem_bytes``) less
+  ``scheduler.memory_reserve_mb``, their ``cpus`` would pass ``cpu_count`` times
+  ``scheduler.cpu_overcommit``, or its live load (a fresh lease poll's ``load``) has less memory
+  available than the trial's ``memory_mb`` plus the reserve. Trials without resources count only
+  against slots;
 * ``core.runtime``     the harness needs a container runtime the host does not report
   (``harbor``, or ``harness.options.container_runtime``);
 * ``core.adapter``     the worker reports the harness kinds it has adapters for, and this is not one;
@@ -92,7 +98,14 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from typing import Any
 
-from nacra.control.repo import CampaignRecord, GroupKey, QueuedRow, Repo, RequiredProblem
+from nacra.control.repo import (
+    ACTIVE_TRIAL_STATES,
+    CampaignRecord,
+    GroupKey,
+    QueuedRow,
+    Repo,
+    RequiredProblem,
+)
 from nacra.core.adapter_rpc import EXACT_VERSIONS
 from nacra.core.clock import format_ts
 from nacra.core.errors import InvalidRequest
@@ -131,6 +144,10 @@ _VERSIONS_SHOWN = 8  # harness versions a core.harness.version reason quotes
 CORE_FIXES: dict[str, str] = {
     "core.host.state": "start a worker on a host (nacra worker), or resume a draining one",
     "core.slots": "wait for a free slot, or give the host more slots",
+    "core.resources": (
+        "wait for memory or CPU to free up on the host, or lower the arm's harness.resources "
+        "(scheduler.memory_reserve_mb and scheduler.cpu_overcommit set the host's share)"
+    ),
     "core.runtime": "run a worker on a host with the container runtime the harness needs, or change the arm",
     "core.facts": "wait for the host to report its facts (the worker probes on start)",
     "core.policy": "define the bound placement policy (policy_put), have a human owner put a required "
@@ -317,8 +334,12 @@ class Scheduler:
         *,
         load_ttl_s: float = 90.0,
         monotonic: Callable[[], float] = time.monotonic,
+        memory_reserve_mb: int = 1024,
+        cpu_overcommit: float = 4.0,
     ) -> None:
         self._repo = repo
+        self._memory_reserve_mb = memory_reserve_mb  # scheduler.memory_reserve_mb
+        self._cpu_overcommit = cpu_overcommit  # scheduler.cpu_overcommit
         # host id -> (its latest live load, monotonic time it arrived); in memory only (volatile)
         self._loads: dict[str, tuple[HostLoad, float]] = {}
         self._load_ttl_s = load_ttl_s  # leases.host_offline_after_s: an older load is unknown
@@ -370,6 +391,62 @@ class Scheduler:
                 del self._loads[host_id]
                 return None
             return load
+
+    # ------------------------------------------------------------------------- resources
+
+    def reserved(self, host_id: str) -> tuple[int, float]:
+        """The ``memory_mb`` and ``cpus`` the host's active trials declared (``harness.resources``)."""
+        memory, cpus = 0, 0.0
+        for trial in self._repo.trials(host=host_id, state=[s.value for s in ACTIVE_TRIAL_STATES]):
+            res = trial.spec.harness.resources
+            if res is not None:
+                memory += res.memory_mb or 0
+                cpus += res.cpus or 0.0
+        return memory, cpus
+
+    def resource_stamp(self, host: Host, campaign: CampaignRecord | None) -> Hashable:
+        """What a ``core.resources`` refusal of the campaign's trials depends on beyond the host's
+        record: the host's reservations and its live available memory in 256 MiB steps. ``None`` for a
+        campaign none of whose arms declares resources, so its refusal stamps do not change at all."""
+        if campaign is None or not any(arm.harness.resources is not None for arm in campaign.spec.arms):
+            return None
+        load = self.load_of(host.id)
+        available = load.mem_available_bytes if load is not None else None
+        return self.reserved(host.id), (available >> 28 if available is not None else None)
+
+    def _resources_refusal(self, host: Host, harness: Any, reserved: tuple[int, float] | None) -> list[str]:
+        """Why ``host`` cannot take a trial of ``harness`` (``core.resources``); empty when it can or
+        the harness declares no resources."""
+        needed = harness.resources if harness is not None else None
+        if needed is None or host.facts is None:
+            return []
+        used_mb, used_cpus = reserved if reserved is not None else self.reserved(host.id)
+        reasons: list[str] = []
+        if needed.memory_mb is not None:
+            capacity = host.facts.mem_bytes // (1 << 20) - self._memory_reserve_mb
+            if used_mb + needed.memory_mb > capacity:
+                reasons.append(
+                    f"needs {needed.memory_mb} MiB of memory; the host's active trials hold {used_mb} MiB "
+                    f"of the {max(capacity, 0)} MiB it gives trials (mem_bytes less "
+                    f"scheduler.memory_reserve_mb {self._memory_reserve_mb})"
+                )
+            load = self.load_of(host.id)
+            available = load.mem_available_bytes if load is not None else None
+            wanted = (needed.memory_mb + self._memory_reserve_mb) << 20
+            if available is not None and available < wanted:
+                reasons.append(
+                    f"needs {needed.memory_mb} MiB of memory plus the {self._memory_reserve_mb} MiB reserve; "
+                    f"the host reported {available >> 20} MiB available on its latest poll"
+                )
+        if needed.cpus is not None:
+            capacity_cpus = host.facts.cpu_count * self._cpu_overcommit
+            if used_cpus + needed.cpus > capacity_cpus + 1e-9:
+                reasons.append(
+                    f"needs {needed.cpus:g} CPUs; the host's active trials hold {used_cpus:g} of the "
+                    f"{capacity_cpus:g} it gives trials (cpu_count {host.facts.cpu_count} times "
+                    f"scheduler.cpu_overcommit {self._cpu_overcommit:g})"
+                )
+        return reasons
 
     def policy_load(self, host: Host, policies: tuple[list[str], list[Policy]]) -> HostLoad | None:
         """The load the placement policies see: the host's fresh load when a bound policy names
@@ -461,12 +538,15 @@ class Scheduler:
         campaign: CampaignRecord | None,
         policies: tuple[list[str], list[Policy]],
         load: HostLoad | None = None,
+        resources: Hashable = None,
     ) -> Hashable:
         """Everything a refusal that a whole placement group shares can depend on besides the group
         itself: the host's record (state, labels, facts, slots, accepted users; not ``last_seen``),
         its free slots, the campaign's record, the bound placement policies (names and hashes) and,
-        when one of them names ``load``, the live load they saw (:meth:`policy_load`). A refusal
-        remembered under one stamp holds while the stamp is the same."""
+        when one of them names ``load``, the live load they saw (:meth:`policy_load`), and, when one of
+        the campaign's arms declares resources, the host's reservations and available memory
+        (:meth:`resource_stamp`). A refusal remembered under one stamp holds while the stamp is the
+        same."""
         text = host.model_dump_json(exclude={"last_seen"})
         names, bound = policies
         return (
@@ -476,6 +556,7 @@ class Scheduler:
             tuple(names),
             tuple((p.name, p.hash) for p in bound),
             load.model_dump_json() if load is not None else None,
+            resources,
         )
 
     def refusals(self, host_id: str, campaign: str | None, stamp: Hashable) -> set[GroupKey]:
@@ -773,6 +854,7 @@ class Scheduler:
         launcher: str | None = None,
         now: datetime | None = None,
         clock: PolicyTime | None = None,
+        reserved: tuple[int, float] | None = None,
     ) -> tuple[HostPlacement, list[str]]:
         """Evaluate one host. Returns the placement and the hashes of the policies evaluated.
         ``launcher``: the user a hypothetical trial (``trial=None``) would be launched by.
@@ -810,6 +892,11 @@ class Scheduler:
             violated.append("core.slots")
             reasons.append("no free slot")
         harness = arm.harness if arm is not None else (trial.spec.harness if trial is not None else None)
+        if free > 0:  # a host with no slot is refused already; skip the reservation query
+            short = self._resources_refusal(host, harness, reserved)
+            if short:
+                violated.append("core.resources")
+                reasons.append("; ".join(short))
         if harness is not None:
             needed = harness.options.get("container_runtime")
             runtimes = host.facts.container_runtimes if host.facts else []

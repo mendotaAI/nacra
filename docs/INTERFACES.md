@@ -1359,7 +1359,14 @@ seq, and exits 1 when the chain is broken.
   not unique for that reason, and `budget.max_trials` counts only the trials that satisfy their key.
   `stop_when` cancels only queued trials.
 - Scheduling ties: priority, then age; spreading across hosts is the `explain_placement` score. Built-in
-  placement checks are mechanisms only: `core.host.state`, `core.slots`, `core.facts`, `core.runtime`,
+  placement checks are mechanisms only: `core.host.state`, `core.slots`, `core.resources` (a trial whose
+  arm declares `harness.resources`: the `memory_mb` of the host's active trials plus its own must fit in
+  the host's `mem_bytes` less `scheduler.memory_reserve_mb` (default 1024), their `cpus` in its
+  `cpu_count` times `scheduler.cpu_overcommit` (default 4: agent trials mostly wait on a model, so CPU
+  is oversubscribed while memory never is), and a fresh live load must show at least its `memory_mb`
+  plus the reserve available; reservations are counted again inside the lease transaction, so two
+  polls never take the same memory; a trial without resources counts only against slots, and the
+  refusal stamp of a campaign none of whose arms declares resources is unchanged), `core.facts`, `core.runtime`,
   `core.adapter` (the worker reports `HostFacts.adapters` and the harness kind is not among them),
   `core.harness.version` (the trial pins a `harness.version` the host's adapter for its kind does
   not list in `HostFacts.harness_versions`, and that adapter declares capability `exact-versions` in
