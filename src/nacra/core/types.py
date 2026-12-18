@@ -109,6 +109,10 @@ GitOid = Annotated[str, AfterValidator(_git_oid)]
 Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")]
 """Names of tasks, arms, campaigns, accounts, pools, hosts and policies."""
 
+PolicyVersion = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")]
+"""A policy (model) version: a checkpoint id, a training step or a digest, such as ``step-1200``,
+``sha256:ab12...`` or ``org/model@rev`` (opaque to the core)."""
+
 HARNESS_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
 """What a harness name may be: the ``X-Nacra-Harness`` header and ``token_create``'s ``harness``."""
 

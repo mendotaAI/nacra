@@ -201,7 +201,12 @@ verdict, carry their own).
   no exec can take: a NUL byte, a lone surrogate, or `KEY=VALUE` of 131072 bytes or more, the Linux
   `MAX_ARG_STRLEN` with its NUL; each error is at `arms.N.env.<key>`), `timeout_s`,
   `setup_timeout_s` (optional: the adapter's `prepare` budget, apart from the run's `timeout_s`;
-  unset, the worker's prepare timeout, 3600 s, applies; part of the trial key only when set)),
+  unset, the worker's prepare timeout, 3600 s, applies; part of the trial key only when set),
+  `policy_version` (optional: the policy (model) version the arm samples from now, for
+  asynchronous RL: a checkpoint id, a training step or a digest, 1-128 characters of
+  `A-Za-z0-9._:/@+-` starting with a letter or digit; part of no trial key, so applying a new one
+  cancels and creates nothing; each trial records the version current when it is leased, see
+  `Trial.policy_version`; omitted from the spec's wire form when unset)),
   `policies{placement, qualify, verdict, confirm, approval}` (policy names), `params` (constants for
   CEL, e.g. `x`, `y`), `budget{max_trials, max_concurrent, max_usd}` (trials planned, trials active
   at once, and the reported cost of every attempt of its trials that ended, a total in USD, see
@@ -2153,7 +2158,8 @@ than `ok`).
    worker's.
 6. Adapter: `describe -> prepare -> run -> collect -> classify`. **Slots and ports**: every
    adapter's `PrepareParams.env` carries `NACRA_SLOT` (the worker slot, `0..slots-1`, running the
-   attempt). An adapter that needs loopback ports (an environment server per trial) asks for them in
+   attempt), and `NACRA_POLICY_VERSION` when the trial has a `policy_version` (the arm's version
+   when the attempt was leased; a harness may pin its model requests to it). An adapter that needs loopback ports (an environment server per trial) asks for them in
    `describe` (`AdapterDescription.ports`, at most 64; the `command` harness: `harness.options.ports`,
    a whole number 0-64): the worker takes that many ports of its `worker.loopback_ports` range that
    no other attempt of the worker holds, no other worker process of the same OS user on the host
@@ -3191,7 +3197,10 @@ verdict overturns the grade; `at` is a DuckDB keyword, so write `verdicts."at"`)
   reward, outcome_status, passed, class_kind, class_reason, host, account, model, harness_kind,
   harness_version, agent, launched_by_user, launched_by_session, created_at, committed_at,
   duration_s, bundle_digest, bundle_size, trajectory_format and trajectory_format_version (the
-  adapter's tag of the bundle's trajectory, NULL without one), outcome_warnings (JSON list text, NULL when none; parts
+  adapter's tag of the bundle's trajectory, NULL without one), policy_version and policy_seq (the
+  arm's `policy_version` when the trial's last attempt was leased and its ordinal on the arm, NULL
+  without one; versions behind the one a trainer names:
+  `(SELECT max(policy_seq) FROM trials WHERE arm = 'a' AND policy_version = 'step-300') - policy_seq`), outcome_warnings (JSON list text, NULL when none; parts
   written before a column existed read NULL for it), contradicts_outcome (the current verdict is a
   GENUINE_* that overturns the outcome's `passed`, so `reward` is the adapter's raw reward under a
   verdict that says the opposite; audited training data is

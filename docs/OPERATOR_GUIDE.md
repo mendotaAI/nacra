@@ -346,6 +346,35 @@ of 8 CPUs and 16 GiB, 400 trials from two arms that declare 4096 and 1024 MiB bu
 The gain depends on how far declared memory is from real use; run the script with your own numbers
 (`--big-mb`, `--big-peak-mb`, ...).
 
+## Policy versions for asynchronous RL
+
+When a trainer keeps updating the model while rollouts run, each rollout needs the version of the
+policy that produced it, so the trainer can weight or drop stale data. Give the arm a
+`policy_version` and apply again whenever the trainer publishes a new checkpoint:
+
+```yaml
+arms:
+  - name: policy
+    model: my-policy
+    policy_version: step-1200   # a checkpoint id, a training step or a digest
+```
+
+`policy_version` is part of no trial's key: applying a new one cancels and creates nothing. Each
+trial records the version current when it is leased, which is when its rollout starts. Trials leased
+before the change keep theirs. The trial's program sees the version as `NACRA_POLICY_VERSION`, so a
+harness can pin its model requests to that checkpoint. Nacra also numbers the versions applied to
+each arm (`policy_seq`: 1, 2, 3, ... one more at every change), so staleness is a difference:
+
+```bash
+nacra query "select policy_version, count(*) as rollouts,
+  (select max(policy_seq) from trials where arm = 'policy' and policy_version = 'step-1500') - policy_seq as behind
+  from trials where arm = 'policy' and verdict like 'GENUINE%' and not contradicts_outcome
+  group by all order by behind"
+```
+
+A campaign that sets `policy_version` needs workers of this release or later: an older worker cannot
+read the stamped trial, releases it for another host (`infra/version-skew`) and stops leasing.
+
 ## Sizing notes
 
 These figures were measured on one shared 16-CPU development machine (a VM with a virtual disk)

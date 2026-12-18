@@ -923,3 +923,26 @@ def test_the_trials_view_has_the_trajectory_format_tag(
         catalog, "SELECT trial_id, trajectory_format, trajectory_format_version FROM trials ORDER BY trial_id"
     )
     assert rows == [[tid, "openai-messages", "1"], [plain, None, None]]
+
+
+def test_policy_versions_are_columns_to_filter_and_group_by(
+    catalog: ParquetCatalog, make_trial: MakeTrial
+) -> None:
+    old = make_trial(trial_id="tr_01JD3Z7K2M8Q4W5X6Y7Z8A9B11", policy_version="step-100", policy_seq=1)
+    new = make_trial(
+        trial_id="tr_01JD3Z7K2M8Q4W5X6Y7Z8A9B12", index=1, policy_version="step-300", policy_seq=3
+    )
+    plain = make_trial(trial_id="tr_01JD3Z7K2M8Q4W5X6Y7Z8A9B13", index=2)
+    for trial in (old, new, plain):
+        catalog.ingest(trial)
+    behind = _rows(  # versions behind the one a trainer names, from the ordinals
+        catalog,
+        "SELECT trial_id, policy_version, "
+        "(SELECT max(policy_seq) FROM trials WHERE policy_version = 'step-300') - policy_seq AS behind "
+        "FROM trials ORDER BY trial_id",
+    )
+    assert behind == [
+        ["tr_01JD3Z7K2M8Q4W5X6Y7Z8A9B11", "step-100", 2],
+        ["tr_01JD3Z7K2M8Q4W5X6Y7Z8A9B12", "step-300", 0],
+        ["tr_01JD3Z7K2M8Q4W5X6Y7Z8A9B13", None, None],
+    ]

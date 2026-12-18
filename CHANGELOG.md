@@ -2,6 +2,15 @@
 
 All notable changes to **Nacra** are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **`policy_version`** on an arm, for asynchronous RL (#23): each trial records the arm's version
+  when it is leased (`Trial.policy_version`) and its ordinal on the arm (`policy_seq`), so
+  staleness is a difference of ordinals. Part of no trial key, so applying a new version re-plans
+  nothing. Runs see it as `NACRA_POLICY_VERSION`; the catalog has `trials.policy_version` and
+  `trials.policy_seq`. Omitted from every wire form when unset.
+
 ## [0.2.1] - Package metadata
 
 ### Changed

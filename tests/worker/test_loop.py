@@ -913,6 +913,28 @@ def test_the_worker_gives_a_command_trial_its_slot_and_ports(api, builders, make
     assert worker.ports is not None and worker.ports.held() == set()  # given back with the attempt
 
 
+VERSION_PROGRAM = [  # writes the policy version it sees into its result's metrics
+    PY,
+    "-c",
+    "import json, os, pathlib; out = pathlib.Path(os.environ['NACRA_OUTPUT_DIR']); "
+    "(out / 'result.json').write_text(json.dumps({'status': 'completed', 'reward': 1.0, 'metrics': "
+    "{'policy': os.environ.get('NACRA_POLICY_VERSION', '-')}}))",
+]
+
+
+@pytest.mark.parametrize(("version", "seen"), [("step-1200", "step-1200"), (None, "-")])
+def test_the_worker_gives_a_trial_its_policy_version(api, builders, make_worker, version, seen) -> None:
+    worker = make_worker()
+    worker.start()
+    trial = builders["trial"](command=VERSION_PROGRAM)
+    if version is not None:
+        trial = trial.model_copy(update={"policy_version": version, "policy_seq": 4})
+    api.queue.append(builders["assignment"](trial))
+    report = worker.run_once()
+    assert report.status == "committed", report
+    assert api.last("commit_trial")["outcome"].metrics["policy"] == seen
+
+
 def test_a_trial_asking_for_ports_on_a_worker_without_a_range_is_released_host_local(
     api, builders, make_worker
 ) -> None:

@@ -208,6 +208,8 @@ TABLES: dict[str, TableSpec] = {
                 ("contradicts_outcome", _BOOL),  # the audited verdict overturns the outcome's passed
                 ("trajectory_format", _STR),  # the adapter's tag of the bundle's trajectory (NULL: none)
                 ("trajectory_format_version", _STR),
+                ("policy_version", _STR),  # the arm's policy version when leased (NULL: none)
+                ("policy_seq", _INT),  # that version's ordinal on the arm: differences count versions
             ),
             key=("trial_id",),
         ),
@@ -329,6 +331,8 @@ def _trial_row(trial: Trial) -> dict[str, Any]:
         "contradicts_outcome": trial.contradicts_outcome,
         "trajectory_format": trial.bundle.trajectory_format if trial.bundle else None,
         "trajectory_format_version": trial.bundle.trajectory_format_version if trial.bundle else None,
+        "policy_version": trial.policy_version,
+        "policy_seq": trial.policy_seq,
     }
 
 

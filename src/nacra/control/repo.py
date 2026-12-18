@@ -6,7 +6,7 @@ import itertools
 import json
 import threading
 from collections.abc import Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -321,6 +321,20 @@ class CampaignRecord:
     updated_at: Any
     version: int
     decided: dict[str, bool | None]
+    # by arm: the arm's current policy version and its ordinal ({"version", "seq"}), see projector
+    policy_seq: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def policy_stamp(self, arm: str) -> dict[str, Any]:
+        """What a lease of a trial of ``arm`` records about its policy version: ``policy_version``
+        and ``policy_seq`` when the arm's applied spec names one, else nothing."""
+        try:
+            version = self.spec.arm(arm).policy_version
+        except KeyError:
+            return {}
+        entry = self.policy_seq.get(arm)
+        if version is None or entry is None or entry.get("version") != version:
+            return {}
+        return {"policy_version": version, "policy_seq": int(entry["seq"])}
 
 
 def _in(values: Sequence[str]) -> str:
@@ -465,6 +479,7 @@ class Repo:
             updated_at=parse_ts(data["updated_at"]),
             version=int(data["version"]),
             decided=json.loads(row["decided"]),
+            policy_seq=data.get("policy_seq") or {},
         )
 
     def require_campaign(self, name: str) -> CampaignRecord:

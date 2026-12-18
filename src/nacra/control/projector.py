@@ -74,6 +74,23 @@ def apply_verdict_record(trial: Trial, record: VerdictRecord) -> Trial:
     return trial.model_copy(update={"proposal": record})
 
 
+def _note_policy_versions(record: dict[str, Any], spec: CampaignSpec) -> None:
+    """Number the policy versions applied to each arm (``record["policy_seq"]``, by arm name):
+    ``{"version": v, "seq": n}``, ``n`` 1 for an arm's first version and one more at each change.
+    An arm that drops its version keeps its last entry, so a later version continues the count."""
+    seqs: dict[str, dict[str, Any]] = record.setdefault("policy_seq", {})
+    for arm in spec.arms:
+        if arm.policy_version is None:
+            continue
+        last = seqs.get(arm.name)
+        if last is None:
+            seqs[arm.name] = {"version": arm.policy_version, "seq": 1}
+        elif last["version"] != arm.policy_version:
+            seqs[arm.name] = {"version": arm.policy_version, "seq": int(last["seq"]) + 1}
+    if not seqs:
+        del record["policy_seq"]
+
+
 class Projector:
     def __init__(self, *, trial_cache: TrialParseCache | None = None) -> None:
         self._trial_cache = trial_cache
@@ -341,6 +358,7 @@ class Projector:
                 "updated_at": format_ts(event.ts),
                 "version": 1,
             }
+            _note_policy_versions(record, spec)
             conn.execute(
                 "INSERT INTO campaigns(name, decided, data) VALUES (?, '{}', ?)", (spec.name, dumps(record))
             )
@@ -352,6 +370,7 @@ class Projector:
                 updated_at=format_ts(event.ts),
                 version=int(record["version"]) + 1,
             )
+            _note_policy_versions(record, spec)
             conn.execute("UPDATE campaigns SET data = ? WHERE name = ?", (dumps(record), spec.name))
             # A re-applied priority reaches the campaign's queued trials (a trial queued again later
             # takes it too: _save_trial); running and ended trials keep theirs (INTERFACES section 4).
@@ -441,6 +460,9 @@ class Projector:
                 "attempt": d["attempt"],
                 "account": d.get("account"),
                 "not_before": None,
+                # the arm's policy version when leased (absent: the arm has none, or an older nacrad)
+                "policy_version": d.get("policy_version"),
+                "policy_seq": d.get("policy_seq"),
             }
         )
         self._save_trial(conn, trial, event, account_lease=d.get("account_lease_id"))

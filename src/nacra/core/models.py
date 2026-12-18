@@ -63,6 +63,7 @@ from nacra.core.types import (
     Name,
     OmitWhenUnset,
     OpenModel,
+    PolicyVersion,
     int64_problem,
 )
 
@@ -1270,9 +1271,15 @@ class Arm(OmitWhenUnset, NacraModel):
 
     ``setup_timeout_s``: an optional budget for the adapter's ``prepare`` (starting an environment
     server, installing a pinned harness), separate from the run's ``timeout_s``; unset, the
-    worker's default prepare timeout applies (3600 s). Left out of the spec's form while unset."""
+    worker's default prepare timeout applies (3600 s). Left out of the spec's form while unset.
 
-    OMIT_WHEN_UNSET: ClassVar[frozenset[str]] = frozenset({"setup_timeout_s"})
+    ``policy_version``: the version of the policy (model) the arm samples from now, such as a
+    checkpoint id or a training step (asynchronous RL). It is not part of any trial's key, so a
+    trainer that applies a new version changes no trial: each trial records the version current when
+    it is leased (:attr:`Trial.policy_version`), and its program sees it as ``NACRA_POLICY_VERSION``.
+    Left out of the spec's form while unset."""
+
+    OMIT_WHEN_UNSET: ClassVar[frozenset[str]] = frozenset({"setup_timeout_s", "policy_version"})
 
     name: Name
     harness: HarnessSpec
@@ -1284,6 +1291,7 @@ class Arm(OmitWhenUnset, NacraModel):
     timeout_s: int = Field(default=3600, gt=0)
     labels: LabelMap = Field(default_factory=dict)
     setup_timeout_s: int | None = Field(default=None, gt=0)
+    policy_version: PolicyVersion | None = None  # not in trial keys: stamped on each trial at lease
 
     @field_validator("env")
     @classmethod
@@ -1743,7 +1751,14 @@ class AttemptRecord(NacraModel):
     counted: bool = True
 
 
-class Trial(NacraModel):
+class Trial(OmitWhenUnset, NacraModel):
+    """``policy_version`` and ``policy_seq`` (asynchronous RL): the arm's ``policy_version`` when
+    the current attempt was leased, and its ordinal among the versions applied to the arm (1 for the
+    first, one more at each change), so ``policy_seq`` differences count versions behind. Both are
+    left out of the trial's form while unset, so trials of arms without a version read as before."""
+
+    OMIT_WHEN_UNSET: ClassVar[frozenset[str]] = frozenset({"policy_version", "policy_seq"})
+
     id: str  # tr_<ULID>
     spec: TrialSpec
     key: Digest  # spec.key()
@@ -1781,6 +1796,8 @@ class Trial(NacraModel):
     # when the trial first committed (its first trial.committed event); kept by later updates
     committed_at: datetime | None = None
     version: int = Field(default=1, ge=1)
+    policy_version: PolicyVersion | None = None  # the arm's policy_version when this attempt was leased
+    policy_seq: int | None = Field(default=None, ge=1)  # that version's ordinal on the arm
 
     @model_validator(mode="before")
     @classmethod

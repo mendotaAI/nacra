@@ -2145,6 +2145,8 @@ class Worker:
                 ),
                 "NACRA_SLOT": str(run.slot),
             }
+            if trial.policy_version is not None:  # the arm's policy version when leased
+                env["NACRA_POLICY_VERSION"] = trial.policy_version
             if ports:
                 env["NACRA_PORTS"] = ",".join(str(p) for p in ports)
             # a value no exec can take fails every attempt alike (arms refuse it; specs stored before

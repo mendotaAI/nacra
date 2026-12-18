@@ -5838,6 +5838,8 @@ class ControlService:
                 "attempt": trial.attempt,
                 "account": account.name if account else None,
                 "account_lease_id": account_lease.id if account_lease else None,
+                # the arm's policy version now, not when the trial was planned (asynchronous RL)
+                **(record.policy_stamp(trial.spec.arm) if record is not None else {}),
             },
             subject=trial.id,
             campaign=name,
