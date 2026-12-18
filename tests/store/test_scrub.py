@@ -402,14 +402,17 @@ def test_hex_and_case_changed_canaries_are_found(
     root = make_trial_dir(
         files={
             "output/hex.log": SECRET.encode().hex().encode(),
-            "output/HEX.log": SECRET.encode().hex().upper().encode(),
+            "output/hex-upper.log": SECRET.encode()
+            .hex()
+            .upper()
+            .encode(),  # not HEX.log: case-insensitive file systems
             "output/upper.log": SECRET.upper().encode(),
             "output/raw.log": SECRET.encode(),
         }
     )
     pairs = {(f.path, f.rule) for f in scrubber.scan(root, [CANARY]).findings}
     assert ("output/hex.log", f"canary:{CANARY.name}:hex") in pairs
-    assert ("output/HEX.log", f"canary:{CANARY.name}:hex") in pairs
+    assert ("output/hex-upper.log", f"canary:{CANARY.name}:hex") in pairs
     assert ("output/upper.log", f"canary:{CANARY.name}:case") in pairs
     # an exact hit is reported once, as raw
     assert {r for p, r in pairs if p == "output/raw.log"} == {f"canary:{CANARY.name}:raw"}
