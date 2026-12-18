@@ -144,6 +144,9 @@ class ControlPlane:
             load_ttl_s=config.leases.host_offline_after_s,
             memory_reserve_mb=config.scheduler.memory_reserve_mb,
             cpu_overcommit=config.scheduler.cpu_overcommit,
+            memory_basis=config.scheduler.memory_basis,
+            observed_margin=config.scheduler.observed_margin,
+            observed_min_samples=config.scheduler.observed_min_samples,
         )
         self.started_event: Event | None = None
         self.policy_file_errors: dict[str, str] = {}  # policies/*.cel that do not load, and why

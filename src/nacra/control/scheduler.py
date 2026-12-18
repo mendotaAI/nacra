@@ -88,6 +88,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import threading
@@ -246,6 +247,9 @@ campaign pair only, never the request (round 9, C01)."""
 
 _NAMES_TRIAL = re.compile(r"\btrial\b")
 _NAMES_LOAD = re.compile(r"\bload\b")
+OBSERVED_TTL_S = 30.0
+"""Seconds an observed memory value (``scheduler.memory_basis: observed``) is reused before the
+recent peaks are read again."""
 POLICY_MEMO_SIZE = 4096
 """Placement policy results kept (one entry per distinct context and policy set; LRU). The policies
 that name ``trial`` have a memo of their own of this size."""
@@ -336,10 +340,20 @@ class Scheduler:
         monotonic: Callable[[], float] = time.monotonic,
         memory_reserve_mb: int = 1024,
         cpu_overcommit: float = 4.0,
+        memory_basis: str = "request",
+        observed_margin: float = 0.25,
+        observed_min_samples: int = 5,
     ) -> None:
         self._repo = repo
         self._memory_reserve_mb = memory_reserve_mb  # scheduler.memory_reserve_mb
         self._cpu_overcommit = cpu_overcommit  # scheduler.cpu_overcommit
+        self._memory_basis = memory_basis  # scheduler.memory_basis: "request" or "observed"
+        self._observed_margin = observed_margin
+        self._observed_min_samples = observed_min_samples
+        # (campaign, arm, task version) -> (monotonic time, observed MiB or None): recent peaks change
+        # only when trials commit, so a value is reused for OBSERVED_TTL_S
+        self._observed: dict[tuple[str | None, str, str], tuple[float, int | None]] = {}
+        self._observed_lock = threading.Lock()
         # host id -> (its latest live load, monotonic time it arrived); in memory only (volatile)
         self._loads: dict[str, tuple[HostLoad, float]] = {}
         self._load_ttl_s = load_ttl_s  # leases.host_offline_after_s: an older load is unknown
@@ -394,13 +408,45 @@ class Scheduler:
 
     # ------------------------------------------------------------------------- resources
 
+    def observed_memory_mb(self, campaign: str | None, arm: str, version: str) -> int | None:
+        """With ``scheduler.memory_basis: observed``: the p95 of the peaks measured on the latest
+        committed trials of this campaign, arm and task version, plus ``observed_margin``, in MiB;
+        ``None`` with fewer than ``observed_min_samples`` of them (or with the request basis)."""
+        if self._memory_basis != "observed":
+            return None
+        key = (campaign, arm, version)
+        now = self._monotonic()
+        with self._observed_lock:
+            cached = self._observed.get(key)
+            if cached is not None and now - cached[0] < OBSERVED_TTL_S:
+                return cached[1]
+        peaks = sorted(self._repo.observed_peaks(campaign, arm, version))
+        value: int | None = None
+        if len(peaks) >= self._observed_min_samples:
+            p95 = peaks[max(0, math.ceil(0.95 * len(peaks)) - 1)]
+            value = max(1, math.ceil(p95 * (1 + self._observed_margin) / (1 << 20)))
+        with self._observed_lock:
+            if len(self._observed) >= POLICY_MEMO_SIZE:
+                self._observed.clear()
+            self._observed[key] = (now, value)
+        return value
+
+    def memory_mb(self, campaign: str | None, arm: str, version: str, requested: int | None) -> int | None:
+        """What a trial's memory counts as: the observed value when there is one, else its request."""
+        if requested is None:
+            return None
+        observed = self.observed_memory_mb(campaign, arm, version)
+        return observed if observed is not None else requested
+
     def reserved(self, host_id: str) -> tuple[int, float]:
-        """The ``memory_mb`` and ``cpus`` the host's active trials declared (``harness.resources``)."""
+        """The memory (:meth:`memory_mb`) and ``cpus`` the host's active trials count for
+        (``harness.resources``)."""
         memory, cpus = 0, 0.0
         for trial in self._repo.trials(host=host_id, state=[s.value for s in ACTIVE_TRIAL_STATES]):
             res = trial.spec.harness.resources
             if res is not None:
-                memory += res.memory_mb or 0
+                spec = trial.spec
+                memory += self.memory_mb(spec.campaign, spec.arm, spec.task_version, res.memory_mb) or 0
                 cpus += res.cpus or 0.0
         return memory, cpus
 
@@ -414,7 +460,16 @@ class Scheduler:
         available = load.mem_available_bytes if load is not None else None
         return self.reserved(host.id), (available >> 28 if available is not None else None)
 
-    def _resources_refusal(self, host: Host, harness: Any, reserved: tuple[int, float] | None) -> list[str]:
+    def _resources_refusal(
+        self,
+        host: Host,
+        harness: Any,
+        reserved: tuple[int, float] | None,
+        *,
+        campaign: str | None = None,
+        arm: str | None = None,
+        version: str = "",
+    ) -> list[str]:
         """Why ``host`` cannot take a trial of ``harness`` (``core.resources``); empty when it can or
         the harness declares no resources."""
         needed = harness.resources if harness is not None else None
@@ -422,20 +477,28 @@ class Scheduler:
             return []
         used_mb, used_cpus = reserved if reserved is not None else self.reserved(host.id)
         reasons: list[str] = []
-        if needed.memory_mb is not None:
+        memory = (
+            self.memory_mb(campaign, arm, version, needed.memory_mb) if arm is not None else needed.memory_mb
+        )
+        if memory is not None:
+            basis = (
+                ""
+                if memory == needed.memory_mb
+                else f" (observed p95 plus margin; requested {needed.memory_mb})"
+            )
             capacity = host.facts.mem_bytes // (1 << 20) - self._memory_reserve_mb
-            if used_mb + needed.memory_mb > capacity:
+            if used_mb + memory > capacity:
                 reasons.append(
-                    f"needs {needed.memory_mb} MiB of memory; the host's active trials hold {used_mb} MiB "
+                    f"needs {memory} MiB of memory{basis}; the host's active trials hold {used_mb} MiB "
                     f"of the {max(capacity, 0)} MiB it gives trials (mem_bytes less "
                     f"scheduler.memory_reserve_mb {self._memory_reserve_mb})"
                 )
             load = self.load_of(host.id)
             available = load.mem_available_bytes if load is not None else None
-            wanted = (needed.memory_mb + self._memory_reserve_mb) << 20
+            wanted = (memory + self._memory_reserve_mb) << 20
             if available is not None and available < wanted:
                 reasons.append(
-                    f"needs {needed.memory_mb} MiB of memory plus the {self._memory_reserve_mb} MiB reserve; "
+                    f"needs {memory} MiB of memory{basis} plus the {self._memory_reserve_mb} MiB reserve; "
                     f"the host reported {available >> 20} MiB available on its latest poll"
                 )
         if needed.cpus is not None:
@@ -893,7 +956,14 @@ class Scheduler:
             reasons.append("no free slot")
         harness = arm.harness if arm is not None else (trial.spec.harness if trial is not None else None)
         if free > 0:  # a host with no slot is refused already; skip the reservation query
-            short = self._resources_refusal(host, harness, reserved)
+            short = self._resources_refusal(
+                host,
+                harness,
+                reserved,
+                campaign=campaign.name if campaign is not None else (trial.spec.campaign if trial else None),
+                arm=arm_name,
+                version=version,
+            )
             if short:
                 violated.append("core.resources")
                 reasons.append("; ".join(short))

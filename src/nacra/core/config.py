@@ -460,6 +460,13 @@ class SchedulerConfig(NacraModel):
     # How many declared CPUs a host may hold per CPU it has: agent trials mostly wait on a model, so
     # CPU is oversubscribed; memory never is.
     cpu_overcommit: float = Field(default=4.0, ge=1.0, le=64.0, allow_inf_nan=False)
+    # What a trial's memory counts as: "request" (its arm's resources.memory_mb) or "observed": the
+    # p95 of the peaks the worker measured (resources.mem_peak_bytes) on the latest committed trials of
+    # the same campaign, arm and task version, plus observed_margin; with fewer than
+    # observed_min_samples such trials, the request. A new task version starts from the request.
+    memory_basis: Literal["request", "observed"] = "request"
+    observed_margin: float = Field(default=0.25, ge=0.0, le=4.0, allow_inf_nan=False)
+    observed_min_samples: int = Field(default=5, ge=1, le=200)
 
 
 class PolicyConfig(NacraModel):

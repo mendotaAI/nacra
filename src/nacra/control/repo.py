@@ -857,6 +857,26 @@ class Repo:
         )
         return {r["token"]: int(r["n"]) for r in rows}
 
+    def observed_peaks(
+        self, campaign: str | None, arm: str, task_version: str, limit: int = 200
+    ) -> list[int]:
+        """The ``resources.mem_peak_bytes`` the worker measured on the latest committed trials of this
+        campaign, arm and task version (newest first, at most ``limit``)."""
+        rows = self._db.query(
+            """SELECT json_extract(data, '$.outcome.metrics."resources.mem_peak_bytes"') AS peak
+               FROM trials
+               WHERE campaign IS ? AND arm = ? AND task_version = ? AND state = 'committed'
+                 AND json_extract(data, '$.outcome.metrics."resources.mem_peak_bytes"') IS NOT NULL
+               ORDER BY created_seq DESC LIMIT ?""",
+            [campaign, arm, task_version, limit],
+        )
+        out: list[int] = []
+        for row in rows:
+            value = row["peak"]
+            if isinstance(value, int | float) and not isinstance(value, bool) and value > 0:
+                out.append(int(value))
+        return out
+
     def active_count(self, *, host: str | None = None, campaign: str | None = None) -> int:
         clauses = [f"state IN ({_in(ACTIVE_TRIAL_STATES)})"]
         params: list[Any] = [s.value for s in ACTIVE_TRIAL_STATES]
