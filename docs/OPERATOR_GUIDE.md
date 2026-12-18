@@ -276,6 +276,76 @@ and `brief` shows an `error` item, both to that agent session and to the human w
   patterns with `worker.scrub.extra` and silence known false positives with `worker.scrub.allow`
   (see docs/INTERFACES.md section 8).
 
+## Resource-aware scheduling
+
+By default each host runs `slots` trials at once, whatever they need. Agent trials mostly wait on a
+model: they hold memory while using little CPU, so a slot count that is safe for the biggest trial
+leaves most of a host idle. Three opt-in mechanisms pack hosts tighter without risking an OOM kill.
+
+**Declare what an arm's trials need** (`campaign.yaml`):
+
+```yaml
+arms:
+  - name: model-a
+    harness:
+      kind: harbor
+      version: "0.27.0"
+      agent: terminus-2
+      resources: {memory_mb: 4096, cpus: 1}
+```
+
+A host then takes a trial only while the `memory_mb` of its active trials plus the new one fits in
+its memory less `scheduler.memory_reserve_mb`, and their `cpus` fit in its CPUs times
+`scheduler.cpu_overcommit` (`core.resources`). Memory is never overcommitted; CPU is, because waiting
+trials leave it idle. Give hosts more `slots` than before (`slots` stays a hard cap). Trials without
+`resources` count only against slots, as before.
+
+**Pack by what trials really use.** The worker records each trial's peak memory as
+`metrics["resources.mem_peak_bytes"]` (Linux: the trial's process tree and its containers' cgroups).
+With `scheduler.memory_basis: observed`, a trial's memory counts as the p95 of the latest peaks of its
+campaign, arm and task version plus `scheduler.observed_margin`, once `scheduler.observed_min_samples`
+of them exist (until then, and for every new task version, its request):
+
+```yaml
+# config.yaml on the control host
+scheduler:
+  memory_reserve_mb: 1024      # kept free on every host for its OS and worker
+  cpu_overcommit: 4            # declared CPUs per real CPU
+  memory_basis: observed       # or request (the default)
+  observed_margin: 0.25
+  observed_min_samples: 5
+```
+
+To see the peaks your tasks reach:
+
+```bash
+nacra query "select t.task, t.arm, count(*) as n,
+  round(quantile_cont(cast(json_extract(g.metrics, '\$.\"resources.mem_peak_bytes\"') as double), 0.95) / 1048576) as p95_mib,
+  round(max(cast(json_extract(g.metrics, '\$.\"resources.mem_peak_bytes\"') as double)) / 1048576) as max_mib
+  from trials t join grades g using (trial_id)
+  where json_extract(g.metrics, '\$.\"resources.mem_peak_bytes\"') is not null
+  group by all order by all"
+```
+
+**Guard on live memory.** Workers send their live load with each lease poll (`MemAvailable`, memory
+pressure, CPU idle). `core.resources` also refuses a host whose available memory does not cover a
+trial's memory plus the reserve, and placement policies may read the load as `host.load`, for example
+`!has(host.load.mem_pressure_some_avg10) || host.load.mem_pressure_some_avg10 < 10.0`.
+`nacra explain` (`explain_placement`) shows the load and says which resource is short.
+
+**Measured effect.** `scripts/bench_packing.py` drives the real scheduler with simulated time: 4 hosts
+of 8 CPUs and 16 GiB, 400 trials from two arms that declare 4096 and 1024 MiB but peak around 900 and
+300 MiB, each running 2-15 minutes:
+
+| Mode | Trials running per host | Makespan | Highest real memory on a host |
+| --- | ---: | ---: | ---: |
+| slots only (3 slots: safe for 4 GiB trials) | 2.9 | 4.85 h | 5.0 GiB |
+| `core.resources` by request | 5.4 | 2.62 h (1.85x) | 5.7 GiB |
+| by observed peaks | 10.2 | 1.38 h (3.51x) | 9.7 GiB |
+
+The gain depends on how far declared memory is from real use; run the script with your own numbers
+(`--big-mb`, `--big-peak-mb`, ...).
+
 ## Sizing notes
 
 These figures were measured on one shared 16-CPU development machine (a VM with a virtual disk)
