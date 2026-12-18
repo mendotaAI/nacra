@@ -2,6 +2,14 @@
 
 All notable changes to **Nacra** are documented in this file.
 
+## [0.2.1] - Package metadata
+
+### Changed
+- PyPI classifier `Development Status :: 4 - Beta` (was `2 - Pre-Alpha`): the API may still change
+  before 1.0, but the release is tested on Python 3.11 to 3.13 on every change and measured on real
+  hosts.
+- The README shows the install command and what is new in 0.2.0 at the top.
+
 ## [0.2.0] - Resource-aware scheduling
 
 Phase 1 of the [roadmap](docs/ROADMAP.md): pack hosts by memory instead of a fixed slot count,

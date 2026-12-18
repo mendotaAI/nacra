@@ -15,6 +15,14 @@
   <strong>Nacra</strong> is a lightweight, open-source control plane that decouples large-scale AI agent evaluation and reinforcement learning (RL) rollout generation from GPU inference and training.
 </p>
 
+```bash
+uv tool install nacra        # or: pip install nacra
+```
+
+<p align="center">
+  <strong>New in 0.2.0:</strong> resource-aware scheduling: pack hosts by memory, measured peaks, live host load, faster Harbor trials (<a href="https://github.com/mendotaAI/nacra/releases/tag/v0.2.0">release notes</a>)
+</p>
+
 <p align="center">
   <a href="#why-nacra">Why Nacra</a> &bull;
   <a href="#architecture">Architecture</a> &bull;

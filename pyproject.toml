@@ -1,6 +1,6 @@
 [project]
 name = "nacra"
-version = "0.2.0"
+version = "0.2.1"
 description = "An open, agent-native control plane for agent evaluation and data generation runs."
 readme = "README.md"
 license = "Apache-2.0"
@@ -9,7 +9,7 @@ requires-python = ">=3.11"
 authors = [{ name = "Mendota AI" }]
 keywords = ["evaluation", "agents", "benchmarks", "rollouts", "mcp", "harbor"]
 classifiers = [
-  "Development Status :: 2 - Pre-Alpha",
+  "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
   "Intended Audience :: Science/Research",
   "Operating System :: POSIX :: Linux",
