@@ -20,7 +20,17 @@ from nacra.core.models import Role
 @pytest.fixture
 def env(config: NacraConfig, clock: FakeClock) -> Iterator[Env]:
     """A started control plane with fake components; users alice (all roles), bob, carol, vic."""
-    environment = make_env(config, clock)
+    yield from _env(config, clock, real_cel=False)
+
+
+@pytest.fixture
+def cel_env(config: NacraConfig, clock: FakeClock) -> Iterator[Env]:
+    """:func:`env` with the real CEL engine and verdict machine (policies are CEL, not Python)."""
+    yield from _env(config, clock, real_cel=True)
+
+
+def _env(config: NacraConfig, clock: FakeClock, *, real_cel: bool) -> Iterator[Env]:
+    environment = make_env(config, clock, real_cel=real_cel)
     environment.plane.bootstrap("alice")
     for user, roles in (
         ("bob", [Role.CONTROLLER, Role.AUDITOR, Role.VIEWER]),

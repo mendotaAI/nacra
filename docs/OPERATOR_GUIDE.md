@@ -386,6 +386,35 @@ nacra query "select policy_version, count(*) as rollouts,
 A campaign that sets `policy_version` needs workers of this release or later: an older worker cannot
 read the stamped trial, releases it for another host (`infra/version-skew`) and stops leasing.
 
+## Difficulty-aware sampling
+
+Tasks a policy always or never solves give an RL trainer little signal; tasks near 50% give the
+most. Nacra needs no special mode for this: `k` caps a task's samples and a `stop_when` expression
+stops a task, cancelling its queued samples, once its first samples show it is not informative.
+`examples/campaign-rl.yaml` (`nacra examples`) has the full campaign:
+
+```yaml
+arms:
+  - name: policy
+    k: 16                     # at most 16 samples per task
+params: {min_samples: 4, lo: 0.2, hi: 0.8}
+stop_when:
+  mode: expr
+  expr: >-
+    arm("policy").genuine >= params.min_samples &&
+    (arm("policy").genuine_pass_rate <= params.lo || arm("policy").genuine_pass_rate >= params.hi)
+budget: {max_concurrent: 8}   # below the number of tasks, so samples run in waves
+```
+
+The trials of one apply are leased sample index first: every task's sample 0, then every task's
+sample 1, and so on. So a task is usually decided before its later samples start. Keep
+`budget.max_concurrent` below the number of tasks; when every sample runs at once, nothing is left to
+stop. The expression sees the same per-arm counts as qualify policies (`genuine`,
+`genuine_pass_rate`, `remaining`, ...) and stops the task for every arm; with several arms, combine
+them with `&&` or `||` as the comparison needs. In a simulation with six tasks and a cap of 12
+(`tests/control/test_difficulty_sampling.py`), the two tasks near 50% got all 12 samples and the four
+that were always, never, mostly or rarely solved stopped after 4: 40 trials instead of 72.
+
 ## Sizing notes
 
 These figures were measured on one shared 16-CPU development machine (a VM with a virtual disk)

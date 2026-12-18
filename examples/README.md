@@ -10,6 +10,9 @@ adapter SDK as `adapters/nacra_adapter_sdk.py`.
   account); binds the example placement, qualify and confirm policies.
 - `campaign-harbor.yaml`: the same comparison with a Harbor arm (needs a container runtime such as
   Docker or Podman on the workers, Harbor-layout tasks and one of your accounts).
+- `campaign-rl.yaml`: RL rollout generation. A `stop_when` expression spends samples on tasks near a
+  50% pass rate and stops those the policy always or never solves (difficulty-aware sampling), and
+  `policy_version` records the checkpoint each rollout came from.
 - `policies/*.cel`: example policies for every hook. Load them with
   `nacra policy put policies/*.cel`; a campaign uses only the ones it binds.
   `confirm_adapter_infra_void.cel` ratifies a VOID and any not-retryable INFRA classification (the

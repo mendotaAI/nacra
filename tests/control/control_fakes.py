@@ -1014,16 +1014,20 @@ class Env:
         return [e.kind for e in self.plane.events.read(0, kinds, 100000)]
 
 
-def make_env(config: NacraConfig, clock: FakeClock) -> Env:
+def make_env(config: NacraConfig, clock: FakeClock, *, real_cel: bool = False) -> Env:
+    """A control plane over fakes; ``real_cel``: with the real CEL engine and verdict machine
+    instead of :class:`FakePolicyEngine` (which evaluates policy sources as Python)."""
+    from nacra.policy import CelPolicyEngine, PolicyVerdictMachine
+
     tasks = FakeTaskStore(clock)
-    engine = FakePolicyEngine()
+    engine: Any = CelPolicyEngine() if real_cel else FakePolicyEngine()
     blobs = FakeBlobStore()
     bundles = FakeBundleReader(blobs, clock)
     catalog = FakeCatalog()
     components = Components(
         tasks=tasks,
         policy=engine,
-        verdicts=FakeVerdictMachine(engine),
+        verdicts=PolicyVerdictMachine(engine) if real_cel else FakeVerdictMachine(engine),
         catalog=catalog,
         blobs=blobs,
         bundles=bundles,

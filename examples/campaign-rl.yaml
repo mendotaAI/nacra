@@ -1,0 +1,46 @@
+# Example campaign for RL rollout generation. Every name and number is a placeholder: Nacra ships
+# no thresholds of its own.
+#
+# Difficulty-aware sampling: tasks the policy always or never solves teach it little; tasks near 50%
+# teach it the most. `k` is the most samples a task gets. Every task's sample 0 is leased before any
+# task's sample 1 (trials run in the order the plan creates them), and stop_when stops a task, and
+# cancels its queued samples, once its first samples show a pass rate outside [lo, hi]. Keep
+# budget.max_concurrent below the number of tasks so that samples run in waves; with every sample
+# running at once there is nothing left to stop.
+#
+# Asynchronous RL: policy_version is the checkpoint the arm samples from now. Apply again with a new
+# one whenever the trainer publishes one; it re-plans nothing, and each trial records the version
+# current when it was leased (catalog: trials.policy_version, trials.policy_seq).
+version: 1
+name: rl-data
+description: Spend rollouts where the learning signal is.
+
+tasks:
+  labels:
+    suite: toy
+
+arms:
+  - name: policy
+    harness:
+      kind: command
+      command: ["python3", "environment/agent.py"]
+    model: my-policy                # opaque to Nacra; the program sees it as NACRA_MODEL
+    policy_version: step-0          # the program sees it as NACRA_POLICY_VERSION
+    k: 16                           # at most 16 samples per task
+
+policies:
+  confirm: [confirm_completed]      # only ratified (genuine) trials count toward the pass rate
+
+params:
+  min_samples: 4                    # decide after this many genuine samples
+  lo: 0.2                           # below: too hard for now
+  hi: 0.8                           # above: already solved
+
+stop_when:
+  mode: expr
+  expr: >-
+    arm("policy").genuine >= params.min_samples &&
+    (arm("policy").genuine_pass_rate <= params.lo || arm("policy").genuine_pass_rate >= params.hi)
+
+budget:
+  max_concurrent: 8

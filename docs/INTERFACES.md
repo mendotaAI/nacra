@@ -586,7 +586,10 @@ account owner (`core.account.owner`): the worker resolves the credential on its 
 user's worker would use its own user's credential. Every trial, with accounts or without, goes only
 to hosts that accept its launcher (`core.host.accepts`): the registering user's own hosts, or hosts
 whose worker lists that user (or `"*"`) in `worker.accept_from`, since a trial runs its program and
-the task's code as the worker's OS user. Ties: priority, then age. A queued trial has its
+the task's code as the worker's OS user. Ties: priority, then age; the trials one apply creates are
+equally old and go in the order of its plan, sample index first (every task's sample 0 of every arm,
+then every sample 1, ...), so a `stop_when` that decides a task early cancels its later samples
+before they run (difficulty-aware sampling). A queued trial has its
 campaign's current `priority`: re-applying the spec with another priority re-prioritises the
 campaign's queued trials in the apply's own event (`campaign.applied`; a rebuild gives the same), and
 a trial queued again later (a release, a retry) takes it too; leased and ended trials keep theirs

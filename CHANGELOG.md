@@ -5,6 +5,10 @@ All notable changes to **Nacra** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Difficulty-aware sampling** (#22), with no new mechanism: `examples/campaign-rl.yaml` caps a
+  task's samples with `k` and stops tasks the policy always or never solves with a `stop_when`
+  expression, since the trials of an apply are leased sample index first (now documented). In a
+  simulation, tasks near 50% got the whole cap and the rest stopped after 4: 40 trials instead of 72.
 - **`policy_version`** on an arm, for asynchronous RL (#23): each trial records the arm's version
   when it is leased (`Trial.policy_version`) and its ordinal on the arm (`policy_seq`), so
   staleness is a difference of ordinals. Part of no trial key, so applying a new version re-plans

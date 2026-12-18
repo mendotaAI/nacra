@@ -784,6 +784,7 @@ def test_examples_are_copied_out(cli, tmp_path: Path) -> None:
     for rel in (
         "campaign.yaml",
         "campaign-harbor.yaml",
+        "campaign-rl.yaml",
         "policies/confirm_completed.cel",
         "tasks/hello/environment/agent.py",
         "tasks/hello/tests/check.py",
@@ -795,6 +796,8 @@ def test_examples_are_copied_out(cli, tmp_path: Path) -> None:
     assert "harbor" in {
         a.harness.kind for a in parse_campaign_spec((dest / "campaign-harbor.yaml").read_text()).arms
     }
+    rl = parse_campaign_spec((dest / "campaign-rl.yaml").read_text())
+    assert rl.stop_when.mode == "expr" and rl.arms[0].policy_version is not None
     assert is_task_dir(dest / "tasks" / "hello")
     again = cli("examples", str(dest))
     assert again.exit_code == 1 and "already has" in again.stderr
