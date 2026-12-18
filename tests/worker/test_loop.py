@@ -819,7 +819,7 @@ def test_an_idle_worker_drains_within_one_poll_slice(api, make_worker, server):
 
     polls: list[float] = []
 
-    def lease_trial(host, free_slots=1, timeout_s=30, op_id=None):
+    def lease_trial(host, free_slots=1, timeout_s=30, op_id=None, load=None):
         polls.append(timeout_s)
         if server == "paused":
             raise Paused("the system is paused")
@@ -1027,6 +1027,28 @@ def test_the_worker_publishes_an_adapters_describe_when_the_control_plane_reads_
     api.queue.append(builders["assignment"](builders["trial"](command=AGENT, env={"TOY_MODE": "pass"})))
     assert worker.run_once().status == "committed"
     assert api.names().count("report_facts") == calls  # unchanged: not reported again
+
+
+@pytest.mark.parametrize("supported", [True, False])
+def test_the_worker_sends_its_live_load_only_when_the_control_plane_reads_it(
+    api, builders, make_worker, supported
+):
+    """#9: a lease poll carries LeaseRequest.load only for a control plane that lists host-load
+    (an older one refuses the unknown field)."""
+    from nacra.core.api import FEATURES, Features
+    from nacra.core.models import HostLoad
+
+    if supported:
+        api.features = lambda: Features(features=list(FEATURES))
+    worker = make_worker()
+    worker._load.read = lambda: HostLoad(mem_available_bytes=1 << 30, cpu_idle_frac=0.5)
+    worker.start()
+    worker.lease_once(timeout_s=0)
+    sent = api.last("lease_trial")["load"]
+    if supported:
+        assert sent == HostLoad(mem_available_bytes=1 << 30, cpu_idle_frac=0.5)
+    else:
+        assert sent is None
 
 
 def test_an_older_control_plane_gets_no_new_facts_fields(api, builders, make_worker):

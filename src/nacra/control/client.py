@@ -77,6 +77,7 @@ from nacra.core.models import (
     Decision,
     Host,
     HostFacts,
+    HostLoad,
     JournalNote,
     Lease,
     Outcome,
@@ -198,7 +199,7 @@ AGENT_RESEND_FIX = (
 """The fix for agents (the MCP shim) for a mutation sent without an answer."""
 _RESEND_FIX = "send it again with the same op_id: it replays the result if the request was applied"
 _LATER_FIELDS: dict[str, frozenset[str]] = {
-    "lease_trial": frozenset({"op_id"}),
+    "lease_trial": frozenset({"op_id", "load"}),
     "campaign_apply": frozenset({"reuse"}),
     "release_trial": frozenset({"bundle", "logs"}),
 }
@@ -1275,7 +1276,12 @@ class HttpControlClient:
         return self._call("report_facts", host=host, facts=facts)
 
     def lease_trial(
-        self, host: str, free_slots: int = 1, timeout_s: float = 30, op_id: str | None = None
+        self,
+        host: str,
+        free_slots: int = 1,
+        timeout_s: float = 30,
+        op_id: str | None = None,
+        load: HostLoad | None = None,
     ) -> TrialAssignment | None:
         return self._call(
             "lease_trial",
@@ -1283,6 +1289,7 @@ class HttpControlClient:
             free_slots=free_slots,
             timeout_s=timeout_s,
             op_id=op_id,
+            load=load,
             timeout=timeout_s + _LONG_POLL_SLACK_S,
         )
 

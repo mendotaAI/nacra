@@ -69,6 +69,7 @@ from nacra.core.models import (
     Event,
     Host,
     HostFacts,
+    HostLoad,
     JournalNote,
     Lease,
     LeaseKind,
@@ -457,10 +458,16 @@ class WorkerAPI(Protocol):
         ...
 
     def lease_trial(
-        self, host: str, free_slots: int = 1, timeout_s: float = 30, op_id: str | None = None
+        self,
+        host: str,
+        free_slots: int = 1,
+        timeout_s: float = 30,
+        op_id: str | None = None,
+        load: HostLoad | None = None,
     ) -> TrialAssignment | None:
         """Long-poll for a trial. ``op_id`` identifies the poll: a retry of a poll whose answer was
-        lost sends the same one and gets back the lease granted to it, while not yet renewed."""
+        lost sends the same one and gets back the lease granted to it, while not yet renewed.
+        ``load``: the worker's live load (sent only when the control plane lists ``host-load``)."""
         ...
 
     def task_archive(self, task: str, version: str) -> bytes:

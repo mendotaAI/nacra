@@ -337,8 +337,10 @@ class FakeWorkerAPI:
         self.host = self.host.model_copy(update={"facts": facts})
         return self.host
 
-    def lease_trial(self, host, free_slots=1, timeout_s=30, op_id=None):
-        self._record("lease_trial", host=host, free_slots=free_slots, timeout_s=timeout_s, op_id=op_id)
+    def lease_trial(self, host, free_slots=1, timeout_s=30, op_id=None, load=None):
+        self._record(
+            "lease_trial", host=host, free_slots=free_slots, timeout_s=timeout_s, op_id=op_id, load=load
+        )
         with self.lock:
             return self.queue.pop(0) if self.queue else None
 

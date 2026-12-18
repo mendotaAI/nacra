@@ -137,6 +137,7 @@ from nacra.core.models import (
     DecisionState,
     Host,
     HostFacts,
+    HostLoad,
     HostState,
     JournalNote,
     Lease,
@@ -5702,7 +5703,8 @@ class ControlService:
         for name in open_groups:
             record = records[name]
             policies = scheduler.bound_policies(record)
-            stamp = scheduler.refusal_stamp(host, free, record, policies)
+            load = scheduler.policy_load(host, policies)  # only when a bound policy names `load`
+            stamp = scheduler.refusal_stamp(host, free, record, policies, load)
             # placement groups that failed a check they all share (remembered across scans), those
             # of trials whose arm the campaign no longer has (keyed by the trial's own harness), and
             # the launcher tokens a cap holds back now
@@ -5968,7 +5970,12 @@ class ControlService:
         return None
 
     def lease_trial(
-        self, host: str, free_slots: int = 1, timeout_s: float = 30, op_id: str | None = None
+        self,
+        host: str,
+        free_slots: int = 1,
+        timeout_s: float = 30,
+        op_id: str | None = None,
+        load: HostLoad | None = None,
     ) -> TrialAssignment | None:
         """Long-poll for a trial. ``op_id`` identifies the poll (the worker sends one per poll and
         the same one when it retries a poll whose answer it did not get): the lease granted to it
@@ -5978,6 +5985,7 @@ class ControlService:
         self._own_host(host)
         if op_id is not None:
             check_op_id(op_id)
+        self._plane.scheduler.note_load(host, load)  # volatile: kept in memory for placement
         timeout = max(0.0, min(float(timeout_s), self._cfg.limits.events_wait_max_s))
         deadline = time.monotonic() + timeout
 

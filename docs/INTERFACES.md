@@ -1828,8 +1828,13 @@ controls and line breaks in a description or fix are not refused at `policy_put`
 design; an owner default of round 6: the note and these docs, no new refusal).
 
 CEL variables (absent when not applicable): `task{name, version, labels}`, `host{id, name, state,
-labels, facts, free_slots, user, accepts}` (`user`: who registered the host; `accepts`: the other
-users its worker accepts, `worker.accept_from`), `launcher{user}` (placement: whose trial it is, who
+labels, facts, free_slots, user, accepts, load}` (`user`: who registered the host; `accepts`: the other
+users its worker accepts, `worker.accept_from`; `load`: placement only, and only for a policy whose
+source names `load`: the host's live load from its latest lease poll, `HostLoad{mem_available_bytes,
+mem_pressure_some_avg10, mem_pressure_full_avg10, cpu_idle_frac}`, absent when the host sent none
+within `leases.host_offline_after_s` and each field absent when its OS does not report it, so a
+policy tests it with `has()`: `!has(host.load.mem_pressure_some_avg10) ||
+host.load.mem_pressure_some_avg10 < 10.0`), `launcher{user}` (placement: whose trial it is, who
 applied its plan; for a hypothetical `explain_placement` request, the caller), `arm{name, model,
 harness, labels}`, `trial{id, kind, index, attempt,
 state, verdict}`, `campaign{name, labels}`, `params` (campaign `params`), `principal{user, role,
@@ -1849,7 +1854,7 @@ listed below). What each one gets (`tests/control/test_r7_policy_contexts.py` ch
 
 | Hook | Variables |
 |---|---|
-| placement | `task{name, version, labels}`, `host{id, name, state, labels, facts, free_slots, user, accepts}`, `launcher{user}`, `arm{name, model, harness, labels}` (`harness`: the whole harness spec, `command` and `options` included), `campaign{name, labels}`, `params`; `trial{id, kind, index, attempt, state, verdict}` only for a policy whose source names `trial` (it is then evaluated per trial, not once per placement group) |
+| placement | `task{name, version, labels}`, `host{id, name, state, labels, facts, free_slots, user, accepts}` (plus `load` for a policy whose source names `load`), `launcher{user}`, `arm{name, model, harness, labels}` (`harness`: the whole harness spec, `command` and `options` included), `campaign{name, labels}`, `params`; `trial{id, kind, index, attempt, state, verdict}` only for a policy whose source names `trial` (it is then evaluated per trial, not once per placement group) |
 | qualify, `stop_when.expr` | `task{name, version, labels}` (as the task's first trial recorded them), `campaign{name, labels}`, `params`, function `arm(name)` |
 | `tasks.expr` | `task{name, version, labels}`, `campaign{name, labels}`, `params` (no `arm()`) |
 | verdict | `task{name, version, labels, author}` (the version the trial ran), `arm{name, model, harness{kind, version, agent, agent_version, transforms}, accounts, timeout_s}`, `campaign`, `params`, `trial`, `transition`, `principal`, `outcome` and `classification` (once the trial has them; at stage `confirm`, the ones being committed, with `principal` the system) |
@@ -2080,7 +2085,7 @@ than `ok`).
    that cannot read a stored host's facts refuses that host alone (`core.policy.input`). Wherever `brief` or a warning names a
    host's reported version, it is quoted as a JSON string and marked untrusted (the `host` item has
    `untrusted: true`).
-2. `lease_trial(host, free_slots, timeout_s<=55, op_id)` -> `TrialAssignment` (trial, lease,
+2. `lease_trial(host, free_slots, timeout_s<=55, op_id, load)` -> `TrialAssignment` (trial, lease,
    heartbeat_s, credential leases, task archive route, canary names, `outcome_max_bytes`: the
    control plane's limit, which the worker bounds the committed outcome by when it is below its own)
    or `None`. Each slot sends each poll with an op_id of its own (`trial.lease:<hash of the host, the
@@ -2094,7 +2099,14 @@ than `ok`).
    grant instead. Another request of the same poll still waiting gets the same lease, never a second
    one. The same op_id for another host is `op_id_reused`. `op_id` is optional (a poll without one
    is not recorded); a lease that lapses unrenewed anyway does not use an attempt (section 4, leases
-   their host never renewed).
+   their host never renewed). `load` (optional; a worker sends it only when the control plane lists
+   the feature `host-load`) is the host's live load, read from `/proc` (`nacra.worker.load`): the
+   control plane keeps the latest one per host in memory only (never in the event log or the host's
+   facts, so it changes no facts digest), shows it as `HostPlacement.load` in `explain_placement`,
+   and gives it to the placement policies that name `load` as `host.load`; only those policies'
+   contexts and refusal stamps include it, so it costs nothing to campaigns whose policies never
+   read it. A poll without `load` leaves the last one until it is older than
+   `leases.host_offline_after_s`.
 3. Heartbeat thread: `heartbeat(trial, lease_id, epoch, phase)` every `heartbeat_s`. Phase changes
    are queued and sent oldest first; one whose heartbeat failed stays queued. On `LeaseLost` (or
    401/403/404/409): cancel the adapter, kill its process group and containers labelled

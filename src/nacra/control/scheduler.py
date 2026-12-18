@@ -87,7 +87,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Collection, Hashable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from typing import Any
@@ -100,6 +100,7 @@ from nacra.core.interfaces import PolicyEngine
 from nacra.core.models import (
     Arm,
     Host,
+    HostLoad,
     HostPlacement,
     HostState,
     PlacementExplanation,
@@ -227,6 +228,7 @@ POLICY_INPUT_RULE = "core.policy.input"
 campaign pair only, never the request (round 9, C01)."""
 
 _NAMES_TRIAL = re.compile(r"\btrial\b")
+_NAMES_LOAD = re.compile(r"\bload\b")
 POLICY_MEMO_SIZE = 4096
 """Placement policy results kept (one entry per distinct context and policy set; LRU). The policies
 that name ``trial`` have a memo of their own of this size."""
@@ -291,6 +293,14 @@ class PolicyTimeSpent(Exception):
     :class:`PolicyTime` was spent."""
 
 
+def uses_load(policy: Policy) -> bool:
+    """Whether a placement policy may read the host's live load (its source names ``load``). Only
+    such policies see ``host.load``: the load changes on every poll, so putting it in every placement
+    context would defeat the policy memo and the refusal cache of policies that never read it.
+    Conservative, as :func:`uses_trial`: the word anywhere in the source counts."""
+    return _NAMES_LOAD.search(policy.source) is not None
+
+
 def uses_trial(policy: Policy) -> bool:
     """Whether a placement policy may depend on the trial itself (its source names ``trial``), so
     it is evaluated for every trial rather than once per placement group. Conservative: the word
@@ -300,9 +310,20 @@ def uses_trial(policy: Policy) -> bool:
 
 class Scheduler:
     def __init__(
-        self, repo: Repo, policy: PolicyEngine | None, required: PolicyBindings | None = None
+        self,
+        repo: Repo,
+        policy: PolicyEngine | None,
+        required: PolicyBindings | None = None,
+        *,
+        load_ttl_s: float = 90.0,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._repo = repo
+        # host id -> (its latest live load, monotonic time it arrived); in memory only (volatile)
+        self._loads: dict[str, tuple[HostLoad, float]] = {}
+        self._load_ttl_s = load_ttl_s  # leases.host_offline_after_s: an older load is unknown
+        self._monotonic = monotonic
+        self._loads_lock = threading.Lock()
         self._policy = policy
         self._required = required if required is not None else PolicyBindings()  # config policies.required
         # (host id, campaign) -> where that host's last scan of the campaign's queue stopped
@@ -327,6 +348,35 @@ class Scheduler:
 
     def free_slots(self, host: Host) -> int:
         return max(0, host.slots - self._repo.active_count(host=host.id))
+
+    # ------------------------------------------------------------------------- live host load
+
+    def note_load(self, host_id: str, load: HostLoad | None) -> None:
+        """Keep ``load`` as the host's latest live load (a lease poll sent it). A poll without one (an
+        older worker, or a platform that reports none) leaves the last one to expire."""
+        if load is None:
+            return
+        with self._loads_lock:
+            self._loads[host_id] = (load, self._monotonic())
+
+    def load_of(self, host_id: str) -> HostLoad | None:
+        """The host's latest live load, or ``None`` when it sent none within ``load_ttl_s``."""
+        with self._loads_lock:
+            entry = self._loads.get(host_id)
+            if entry is None:
+                return None
+            load, at = entry
+            if self._monotonic() - at > self._load_ttl_s:
+                del self._loads[host_id]
+                return None
+            return load
+
+    def policy_load(self, host: Host, policies: tuple[list[str], list[Policy]]) -> HostLoad | None:
+        """The load the placement policies see: the host's fresh load when a bound policy names
+        ``load`` (:func:`uses_load`), else ``None`` (left out of the context and the refusal stamp)."""
+        if not any(uses_load(p) for p in policies[1]):
+            return None
+        return self.load_of(host.id)
 
     # ------------------------------------------------------------------------- queue scans
 
@@ -410,11 +460,13 @@ class Scheduler:
         free_slots: int,
         campaign: CampaignRecord | None,
         policies: tuple[list[str], list[Policy]],
+        load: HostLoad | None = None,
     ) -> Hashable:
         """Everything a refusal that a whole placement group shares can depend on besides the group
         itself: the host's record (state, labels, facts, slots, accepted users; not ``last_seen``),
-        its free slots, the campaign's record and the bound placement policies (names and hashes).
-        A refusal remembered under one stamp holds while the stamp is the same."""
+        its free slots, the campaign's record, the bound placement policies (names and hashes) and,
+        when one of them names ``load``, the live load they saw (:meth:`policy_load`). A refusal
+        remembered under one stamp holds while the stamp is the same."""
         text = host.model_dump_json(exclude={"last_seen"})
         names, bound = policies
         return (
@@ -423,6 +475,7 @@ class Scheduler:
             (campaign.version, campaign.spec_hash) if campaign is not None else None,
             tuple(names),
             tuple((p.name, p.hash) for p in bound),
+            load.model_dump_json() if load is not None else None,
         )
 
     def refusals(self, host_id: str, campaign: str | None, stamp: Hashable) -> set[GroupKey]:
@@ -626,8 +679,11 @@ class Scheduler:
         campaign: CampaignRecord | None,
         trial: Trial | None,
         launcher: str | None = None,
+        load: HostLoad | None = None,
     ) -> dict[str, Any]:
-        """The placement policies' variables. ``host.user`` is the user who registered the host and
+        """The placement policies' variables. ``host.load`` is the host's live load, given only when a
+        bound policy names ``load`` (:meth:`policy_load`); a field the host does not report is absent.
+        ``host.user`` is the user who registered the host and
         ``host.accepts`` the other users its worker accepts (``worker.accept_from``); ``launcher.user``
         is the user whose trial it is (who applied its plan; for a hypothetical trial, ``launcher``),
         so a launcher can keep their trials on their own hosts (``examples/policies/own_hosts_only.cel``)."""
@@ -646,6 +702,8 @@ class Scheduler:
                 }
             ),
         }
+        if load is not None:
+            ctx["host"]["load"] = load.model_dump(mode="json", exclude_none=True)
         user = trial.launched_by.user if trial is not None else launcher
         if user is not None:
             ctx["launcher"] = {"user": user}
@@ -833,6 +891,7 @@ class Scheduler:
                     campaign=campaign,
                     trial=None,
                     launcher=user,
+                    load=self.policy_load(host, (names, bound)),
                 )
                 trial_ctx = self.trial_context(trial) if trial is not None else None
                 by_name = {p.name: p for p in bound}
@@ -881,6 +940,7 @@ class Scheduler:
             violated=violated,
             reasons=reasons,
             score=score,
+            load=self.load_of(host.id),
         )
         return placement, hashes
 

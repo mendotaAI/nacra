@@ -137,7 +137,12 @@ class ControlPlane:
             self.projector.backfill_spend(self.db)
         self.spend = SpendWindow(self.db)  # max_usd_per_day: the reported cost of the last 24 hours
         self.campaign_spend = CampaignSpend(self.db)  # budget.max_usd: each campaign's reported cost
-        self.scheduler = Scheduler(self.repo, self.components.policy, required=config.policies.required)
+        self.scheduler = Scheduler(
+            self.repo,
+            self.components.policy,
+            required=config.policies.required,
+            load_ttl_s=config.leases.host_offline_after_s,
+        )
         self.started_event: Event | None = None
         self.policy_file_errors: dict[str, str] = {}  # policies/*.cel that do not load, and why
         # policies/*.cel that load but are not applied, and why (their policy was last set through

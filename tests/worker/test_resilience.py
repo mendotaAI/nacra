@@ -340,7 +340,7 @@ def test_a_lease_poll_answered_after_the_worker_gave_up_is_replayed_on_retry(
     granted: dict[str, TrialAssignment] = {}
     sent: list[str | None] = []
 
-    def lease_trial(host, free_slots=1, timeout_s=30, op_id=None):
+    def lease_trial(host, free_slots=1, timeout_s=30, op_id=None, load=None):
         sent.append(op_id)
         if op_id in granted:  # the same poll: the lease granted to it, which nobody renewed yet
             return granted[op_id]

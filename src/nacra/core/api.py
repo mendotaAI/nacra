@@ -51,6 +51,7 @@ from nacra.core.models import (
     Event,
     EvidenceKind,
     HostFacts,
+    HostLoad,
     Lease,
     Outcome,
     PolicyHook,
@@ -154,6 +155,7 @@ FEATURES: tuple[str, ...] = (
     "trajectory-format",  # BundleRef.trajectory_format and trajectory_format_version
     "host-facts.api-revision",  # HostFacts.api_revision: nacrad compares a host's build too
     "worker-offline",  # POST /workers/{host}/offline: a worker that stops cleanly reports it at once
+    "host-load",  # LeaseRequest.load: the worker's live load, for placement (host.load)
 )
 """What this control plane supports beyond the wire form older workers know (``GET /v1/features``).
 A newer worker asks once and sends a newer field or route only when it is listed here: models are
@@ -610,6 +612,7 @@ class LeaseRequest(NacraModel):
     free_slots: int = Field(default=1, ge=1)
     timeout_s: float = Field(default=30, ge=0, le=55)
     op_id: str | None = None
+    load: HostLoad | None = None  # sent only when the control plane lists the feature "host-load"
 
 
 class TrialAssignment(NacraModel):

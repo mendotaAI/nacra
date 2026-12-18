@@ -146,6 +146,7 @@ from nacra.core.text import escape_bounded, escape_bounded_note, quote_untrusted
 from nacra.worker.credentials import CRED_HOME_RECORD, CredentialUnavailable, LocalCredentialBroker
 from nacra.worker.facts import LocalHostProbe
 from nacra.worker.heartbeat import Heartbeat, lost_reason
+from nacra.worker.load import LoadReader
 from nacra.worker.ports import LoopbackPorts, default_lock_dir
 from nacra.worker.staging import extract_task_archive, fetch_task_archive, make_read_only, remove_tree
 
@@ -326,6 +327,10 @@ bundle."""
 FACTS_DESCRIPTIONS = "host-facts.adapter-descriptions"
 """The feature (``nacra.core.api.FEATURES``) a control plane lists when it reads
 ``HostFacts.harness_versions`` and ``adapter_capabilities``."""
+
+HOST_LOAD = "host-load"
+"""The feature (``nacra.core.api.FEATURES``) a control plane lists when a lease poll may carry the
+worker's live load (``LeaseRequest.load``, read by :class:`~nacra.worker.load.LoadReader`)."""
 
 FACTS_API_REVISION = "host-facts.api-revision"
 """The feature (``nacra.core.api.FEATURES``) a control plane lists when it reads
@@ -861,6 +866,7 @@ class Worker:
             else None
         )
         self.features: frozenset[str] = frozenset()  # GET /v1/features, read when registering
+        self._load = LoadReader()  # live load sent with each lease poll (feature host-load)
         # per harness kind: describe()'s harness_versions and capabilities (published in the facts)
         self._described: dict[str, tuple[list[str], list[str]]] = {}
         self._described_lock = threading.Lock()
@@ -1334,8 +1340,9 @@ class Worker:
         timeout = min(55.0, self.options.poll_timeout_s if timeout_s is None else timeout_s)
         op_id = polls.op_id(self.host.id) if polls is not None else None
         try:
+            load = self._load.read() if HOST_LOAD in self.features else None  # an older nacrad refuses it
             assignment = self.api.lease_trial(
-                self.host.id, free_slots=self._free_slots(), timeout_s=timeout, op_id=op_id
+                self.host.id, free_slots=self._free_slots(), timeout_s=timeout, op_id=op_id, load=load
             )
         except NacraError as exc:
             if isinstance(exc, Unavailable) and exc.details.get("reason") == "version_skew":

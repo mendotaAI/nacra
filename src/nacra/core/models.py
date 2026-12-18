@@ -52,6 +52,7 @@ from nacra.core.text import (
 )
 from nacra.core.types import (
     HARNESS_PATTERN,
+    INT64_MAX,
     LABEL_VALUE_MAX_CHARS,
     Digest,
     EnvName,
@@ -104,6 +105,7 @@ __all__ = [
     "HarnessSpec",
     "Host",
     "HostFacts",
+    "HostLoad",
     "HostPlacement",
     "HostState",
     "JournalNote",
@@ -757,6 +759,20 @@ HOST_PATH_MAX_CHARS = 4096
 """The longest path host fact (``work_disk.path``, a ``command_allow`` entry)."""
 HOST_FACT_MAX_ITEMS = 1024
 """The most entries of a list host fact (``container_runtimes``, ``adapters``, ``command_allow``)."""
+
+
+class HostLoad(NacraModel):
+    """A worker's live load, sent with each lease poll (``LeaseRequest.load``). Volatile: kept in
+    memory by the control plane, never in the event log or the host's facts, and treated as unknown
+    once older than ``leases.host_offline_after_s``. Placement policies read it as ``host.load``
+    only when their source names ``load`` (see :func:`nacra.control.scheduler.uses_load`). A field the
+    host's OS does not report is ``None`` (absent for a policy: test it with ``has()``)."""
+
+    mem_available_bytes: int | None = Field(default=None, ge=0, le=INT64_MAX)  # /proc/meminfo MemAvailable
+    # PSI /proc/pressure/memory: share of the last 10 s in which some / all tasks stalled on memory
+    mem_pressure_some_avg10: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
+    mem_pressure_full_avg10: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
+    cpu_idle_frac: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)  # since the last poll
 
 
 class HostState(StrEnum):
@@ -1817,7 +1833,9 @@ class Trial(NacraModel):
 # ============================================================================== placement & plans
 
 
-class HostPlacement(NacraModel):
+class HostPlacement(OmitWhenUnset, NacraModel):
+    OMIT_WHEN_UNSET: ClassVar[frozenset[str]] = frozenset({"load"})
+
     host: str  # host id
     name: Name
     state: HostState | None = None
@@ -1826,6 +1844,7 @@ class HostPlacement(NacraModel):
     violated: list[str] = Field(default_factory=list)  # policy names or core checks ("core.slots", ...)
     reasons: list[str] = Field(default_factory=list)  # human-readable, one per violation
     score: float = 0.0  # higher is better among eligible hosts (spread, free slots)
+    load: HostLoad | None = None  # the host's latest live load, when it reported a fresh one
 
 
 POLICY_TEXT_CHARS = 160
