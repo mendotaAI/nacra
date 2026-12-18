@@ -1,6 +1,6 @@
 """A trial's peak memory, measured by the worker while its adapter runs (``resources.mem_peak_bytes``).
 
-Two sources, whichever the host has (Linux; elsewhere nothing is measured):
+Two sources, added up (Linux; elsewhere nothing is measured):
 
 * **Processes.** Every ``interval_s`` the summed resident memory (``/proc/<pid>/statm``) of the
   adapter's root processes (:meth:`Adapter.root_pids`) and all their descendants (by ``PPid`` in
@@ -88,7 +88,9 @@ class PeakMemory:
     def peak(self) -> int | None:
         containers = sum(self._container_peaks.values()) if self._container_peaks else None
         values = [v for v in (self._process_peak, containers) if v is not None]
-        return max(values) if values else None
+        # the containers run under the runtime's daemon, apart from the process tree: the host holds
+        # both, so their peaks add up (an upper bound when they peak at different times)
+        return sum(values) if values else None
 
     def _loop(self) -> None:
         next_containers = 0.0

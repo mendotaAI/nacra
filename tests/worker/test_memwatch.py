@@ -86,3 +86,12 @@ def test_the_workers_measurement_replaces_a_programs_own_metric() -> None:
     assert out.metrics == {PEAK_METRIC: 123456, f"adapter.{PEAK_METRIC}": 1, "steps": 3}
     plain = Outcome(status=OutcomeStatus.COMPLETED, metrics={"steps": 3})
     assert _with_peak(plain, None) is plain
+
+
+def test_the_process_tree_and_the_containers_add_up() -> None:
+    """Containers run under the runtime's daemon, not under the worker: the host holds both, so a
+    Harbor trial's peak is its harness's process tree plus its containers."""
+    watch = PeakMemory("tr_x", list)
+    watch._process_peak = 150 << 20  # harbor and docker compose
+    watch._container_peaks = {"c1": 700 << 20}  # the task's container
+    assert watch.peak() == 850 << 20
