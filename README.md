@@ -100,9 +100,9 @@ Runs locally on macOS or Linux with Python 3.11+ and `git`—no GPU, no containe
 ### 1. Install
 
 ```bash
-# From PyPI (current release is a pre-release, hence --prerelease / --pre)
-uv tool install --prerelease allow nacra
-# or: pip install --pre nacra
+# From PyPI
+uv tool install nacra
+# or: pip install nacra
 
 # Or the latest main from GitHub
 uv tool install git+https://github.com/mendotaAI/nacra.git
