@@ -43,6 +43,22 @@ RUN = {"exit_code": 0, "duration_s": 0.1}
 PASS = {"status": "completed", "reward": 1.0, "passed": True}
 
 
+@pytest.fixture(autouse=True)
+def _no_peak_memory(monkeypatch):
+    """These tests pin an outcome's metrics exactly; the worker's measured peak memory (Linux) is
+    tested on its own (test_memwatch.py, test_loop.py)."""
+
+    class _Unmeasured:
+        def __init__(self, *_a, **_kw) -> None: ...
+
+        def start(self) -> None: ...
+
+        def stop(self) -> None:
+            return None
+
+    monkeypatch.setattr("nacra.worker.loop.PeakMemory", _Unmeasured)
+
+
 @pytest.fixture
 def make_worker(tmp_path, api, scrubber, bundler, worker_environ):
     def make(answers: dict | None = None, **kw):

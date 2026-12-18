@@ -4,13 +4,9 @@ containers, recorded by the worker as ``resources.mem_peak_bytes``."""
 from __future__ import annotations
 
 import subprocess
-import sys
 from pathlib import Path
 
-import pytest
-
 from nacra.core.models import Outcome, OutcomeStatus
-from nacra.worker import memwatch
 from nacra.worker.loop import _with_peak
 from nacra.worker.memwatch import PEAK_METRIC, PeakMemory
 
@@ -90,15 +86,3 @@ def test_the_workers_measurement_replaces_a_programs_own_metric() -> None:
     assert out.metrics == {PEAK_METRIC: 123456, f"adapter.{PEAK_METRIC}": 1, "steps": 3}
     plain = Outcome(status=OutcomeStatus.COMPLETED, metrics={"steps": 3})
     assert _with_peak(plain, None) is plain
-
-
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="/proc is Linux")
-def test_a_real_trial_records_its_peak(api, builders, make_worker, monkeypatch) -> None:
-    monkeypatch.setattr(memwatch, "SAMPLE_INTERVAL_S", 0.2)
-    worker = make_worker()
-    worker.start()
-    agent = [sys.executable, "agent.py"]  # the toy task's agent, run in the task dir
-    api.queue.append(builders["assignment"](builders["trial"](command=agent, env={"TOY_MODE": "alloc"})))
-    assert worker.run_once().status == "committed"
-    peak = api.last("commit_trial")["outcome"].metrics[PEAK_METRIC]
-    assert peak >= 64 << 20

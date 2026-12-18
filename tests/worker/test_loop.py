@@ -1130,3 +1130,17 @@ def test_an_adapters_describe_is_bounded_in_the_host_facts(api, make_worker):
         worker.facts.model_copy(update={}).model_validate(
             {**worker.facts.model_dump(), "harness_versions": {"command": many}}
         )
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="/proc is Linux")
+def test_a_real_trial_records_its_peak_memory(api, builders, make_worker, monkeypatch) -> None:
+    from nacra.worker import memwatch
+    from nacra.worker.memwatch import PEAK_METRIC
+
+    monkeypatch.setattr(memwatch, "SAMPLE_INTERVAL_S", 0.2)
+    worker = make_worker()
+    worker.start()
+    api.queue.append(builders["assignment"](builders["trial"](command=AGENT, env={"TOY_MODE": "alloc"})))
+    assert worker.run_once().status == "committed"
+    peak = api.last("commit_trial")["outcome"].metrics[PEAK_METRIC]
+    assert peak >= 64 << 20
