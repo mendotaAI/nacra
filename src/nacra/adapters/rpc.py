@@ -669,3 +669,8 @@ class SubprocessAdapter:
     @property
     def pid(self) -> int:
         return self.process.pid
+
+    def root_pids(self) -> list[int]:
+        """The adapter process: every process of the trial descends from it (the worker measures
+        their memory, ``resources.mem_peak_bytes``)."""
+        return [self.process.pid]

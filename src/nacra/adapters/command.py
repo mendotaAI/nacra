@@ -546,6 +546,13 @@ class CommandAdapter:
         )
         return self._run
 
+    def root_pids(self) -> list[int]:
+        """The program's supervisor while it runs: the trial's processes descend from it (the worker
+        measures their memory, ``resources.mem_peak_bytes``)."""
+        with self._lock:
+            proc = self._proc
+        return [proc.pid] if proc is not None else []
+
     # ------------------------------------------------------------------------------- collect
     def collect(self, params: CollectParams) -> CollectResult:
         out = Path(params.output_dir)

@@ -147,6 +147,7 @@ from nacra.worker.credentials import CRED_HOME_RECORD, CredentialUnavailable, Lo
 from nacra.worker.facts import LocalHostProbe
 from nacra.worker.heartbeat import Heartbeat, lost_reason
 from nacra.worker.load import LoadReader
+from nacra.worker.memwatch import PEAK_METRIC, PeakMemory
 from nacra.worker.ports import LoopbackPorts, default_lock_dir
 from nacra.worker.staging import extract_task_archive, fetch_task_archive, make_read_only, remove_tree
 
@@ -622,6 +623,20 @@ def _small_scalar(value: object) -> bool:
         or isinstance(value, bool | int | float)
         or (isinstance(value, str) and len(value) <= _REPORTED_STR_MAX)
     )
+
+
+def _with_peak(outcome: Outcome, peak: int | None) -> Outcome:
+    """``outcome`` with the worker's measured peak memory as ``metrics[PEAK_METRIC]``; an adapter's or
+    program's own metric of that name moves to ``adapter.<name>`` (the scheduler may pack by this
+    number, so only the worker's measurement carries it)."""
+    metrics = dict(outcome.metrics)
+    if PEAK_METRIC in metrics:
+        metrics[f"adapter.{PEAK_METRIC}"] = metrics.pop(PEAK_METRIC)
+    if peak is not None:
+        metrics[PEAK_METRIC] = peak
+    if metrics == outcome.metrics:
+        return outcome
+    return outcome.model_copy(update={"metrics": metrics})
 
 
 def stopped_run_outcome(outcome: Outcome) -> Outcome | None:
@@ -2109,8 +2124,18 @@ class Worker:
             hb.set_phase(TrialPhase.RUNNING)
             outcome: Outcome
             trajectory: str | None = None
+            roots = getattr(adapter, "root_pids", None)
+            watch = PeakMemory(
+                run.trial.id,
+                roots if callable(roots) else list,
+                runtimes=list(self.facts.container_runtimes) if self.facts is not None else [],
+            )
             try:
-                result = adapter.run(RunParams(timeout_s=spec.timeout_s))
+                watch.start()
+                try:
+                    result = adapter.run(RunParams(timeout_s=spec.timeout_s))
+                finally:
+                    peak = watch.stop()
                 self._result_ready(run)
                 _write_json(run.spool / "adapter" / "run.json", result.model_dump(mode="json"))
                 self._check(run)
@@ -2152,6 +2177,7 @@ class Worker:
                     collected_outcome = collected_outcome.model_copy(
                         update={"metrics": reported_metrics(collected_outcome.metrics, None)}
                     )
+                collected_outcome = _with_peak(collected_outcome, peak)
                 outcome = self._bounded_outcome(run, _escaped_error(collected_outcome))
                 trajectory = _trajectory_member(collected.trajectory)
                 run.trajectory_reported = collected.trajectory or None

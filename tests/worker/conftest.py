@@ -71,6 +71,11 @@ if mode == "leak":
     (out / "transcript.txt").write_text(f"debug: using key {key}\\n")
 if mode == "big":
     (out / "blob.bin").write_bytes(b"x" * 4096)
+if mode == "alloc":  # hold 64 MiB, touched, long enough for the worker to sample it
+    held = bytearray(64 << 20)
+    for i in range(0, len(held), 4096):
+        held[i] = 1
+    time.sleep(1.0)
 if mode == "quota":
     print("Error: 429 Too Many Requests (rate_limit_error), retry-after: 60", file=sys.stderr)
 home = os.environ.get("NACRA_CREDENTIAL_HOME")
