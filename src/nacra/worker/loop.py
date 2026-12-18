@@ -52,6 +52,7 @@ import io
 import json
 import logging
 import os
+import queue
 import shutil
 import signal
 import stat
@@ -625,6 +626,53 @@ def _small_scalar(value: object) -> bool:
     )
 
 
+def _defers_teardown(trial: Trial) -> bool:
+    """Whether the trial's harness keeps its environment for the worker to remove in the background
+    (``harness.options.defer_teardown``)."""
+    return trial.spec.harness.options.get("defer_teardown") is True
+
+
+class _Janitor:
+    """Removes finished trials' containers (and the images built for them) in one background
+    thread, so a slot whose harness deferred its teardown takes its next trial at once. A worker
+    that dies first leaves them to the reaper's sweep when a worker starts on that work dir again."""
+
+    def __init__(self, reaper: ContainerReaper) -> None:
+        self._reaper = reaper
+        self._queue: queue.Queue[str] = queue.Queue()
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+
+    def submit(self, trial_id: str) -> None:
+        self._queue.put(trial_id)
+        with self._lock:
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._loop, name="janitor", daemon=True)
+                self._thread.start()
+
+    def _loop(self) -> None:
+        while True:
+            try:
+                trial_id = self._queue.get(timeout=5.0)
+            except queue.Empty:
+                return
+            try:
+                self._reaper.remove_labelled(trial_id)
+            except Exception:
+                log.exception("deferred teardown of trial %s failed", trial_id)
+            finally:
+                self._queue.task_done()
+
+    def drain(self, timeout_s: float = 300.0) -> bool:
+        """Wait until every submitted teardown ran (at most ``timeout_s``); whether they all did."""
+        deadline = time.monotonic() + timeout_s
+        while self._queue.unfinished_tasks:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+        return True
+
+
 def _with_peak(outcome: Outcome, peak: int | None) -> Outcome:
     """``outcome`` with the worker's measured peak memory as ``metrics[PEAK_METRIC]``; an adapter's or
     program's own metric of that name moves to ``adapter.<name>`` (the scheduler may pack by this
@@ -873,6 +921,7 @@ class Worker:
         self.scrubber = scrubber
         self.bundler = bundler
         self.reaper = reaper if reaper is not None else ContainerReaper()
+        self.janitor = _Janitor(self.reaper)  # deferred teardown (harness.options.defer_teardown)
         self.clock = clock or SystemClock()
         self.extra_canaries = list(extra_canaries)
         self.ports = (
@@ -1524,6 +1573,7 @@ class Worker:
         for t in threads:
             while t.is_alive():
                 t.join(timeout=0.5)
+        self.janitor.drain()  # the deferred teardowns of the last trials finish before the worker exits
         return reports
 
     # ============================================================================== one trial
@@ -1590,8 +1640,11 @@ class Worker:
         finally:
             run.heartbeat.stop()
             self._kill_leftovers(run)
-            with contextlib.suppress(Exception):
-                self.reaper.remove_labelled(trial.id)
+            if _defers_teardown(trial):
+                self.janitor.submit(trial.id)  # off the slot: it takes the next trial at once
+            else:
+                with contextlib.suppress(Exception):
+                    self.reaper.remove_labelled(trial.id)
             with self._active_lock:
                 self._active.pop(trial.id, None)
             _release_dir(run)

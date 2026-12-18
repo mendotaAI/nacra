@@ -292,6 +292,22 @@ def test_secret_looking_agent_kwargs_are_refused(tmp_path, make_trial, make_para
     assert exc.value.code == RpcErrorCode.INVALID_PARAMS
 
 
+@pytest.mark.parametrize(("options", "no_delete"), [({"defer_teardown": True}, 1), ({}, 0)])
+def test_defer_teardown_keeps_harbors_environment(
+    options, no_delete, tmp_path, make_trial, make_params, fake_harbor, base_env
+):
+    params = make_params(_harbor_trial(make_trial, None, options=options))
+    _session(_adapter(tmp_path, base_env, fake_harbor), params)
+    assert _seen(params)["argv"].count("--no-delete") == no_delete
+
+
+def test_defer_teardown_must_be_a_boolean(tmp_path, make_trial, make_params, fake_harbor, base_env):
+    bad = _harbor_trial(make_trial, None, options={"defer_teardown": "yes"})
+    with pytest.raises(AdapterError) as exc:
+        _adapter(tmp_path, base_env, fake_harbor).prepare(make_params(bad))
+    assert exc.value.code == RpcErrorCode.INVALID_PARAMS
+
+
 def test_argv_template_override(tmp_path, make_trial, make_params, fake_harbor, base_env):
     template = [
         "run",

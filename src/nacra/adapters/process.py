@@ -80,6 +80,8 @@ ATTEMPT_LABEL = "nacra.attempt"
 _POSIX = os.name == "posix"
 _LINUX = sys.platform.startswith("linux")
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+_COMPOSE_PROJECT = re.compile(r"^[a-z0-9][a-z0-9_-]{0,127}$")  # compose's own project-name rule
+_COMPOSE_LABEL = "com.docker.compose.project"
 _PROC = Path("/proc")
 _PR_SET_PDEATHSIG = 1
 _PR_SET_CHILD_SUBREAPER = 36
@@ -1020,9 +1022,13 @@ class ContainerReaper:
         return found
 
     def remove_labelled(self, trial_id: str) -> list[str]:
-        """Force-remove this trial's containers; returns the removed ids."""
+        """Force-remove this trial's containers; returns the removed ids. Then remove the images built
+        for them alone (:meth:`_remove_images`), so a harness that keeps its environment (Harbor's
+        ``--no-delete``, ``harness.options.defer_teardown``) leaves no image behind; a shared base
+        image is never touched."""
         removed: list[str] = []
         for rt, ids in self.list_labelled(trial_id).items():
+            built = self._built_images(rt, ids)
             try:
                 res = self._run(
                     [rt, "rm", "-f", *ids],
@@ -1036,6 +1042,57 @@ class ContainerReaper:
                 continue
             if res.returncode == 0:
                 removed.extend(ids)
+                self._remove_images(rt, built, trial_id)
             else:
                 log.warning("%s rm failed for %s (exit %s)", rt, trial_id, res.returncode)
         return removed
+
+    def _built_images(self, rt: str, ids: Sequence[str]) -> dict[str, str]:
+        """``{image id: compose project}`` for these containers' images, where they carry a project."""
+        fmt = '{{.Image}} {{index .Config.Labels "' + _COMPOSE_LABEL + '"}}'
+        try:
+            res = self._run(
+                [rt, "inspect", "--format", fmt, *ids],
+                capture_output=True,
+                text=True,
+                timeout=self.timeout_s,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return {}
+        out: dict[str, str] = {}
+        for line in (res.stdout or "").splitlines():
+            image, _, project = line.strip().partition(" ")
+            if image and _COMPOSE_PROJECT.fullmatch(project):
+                out[image] = project
+        return out
+
+    def _remove_images(self, rt: str, built: Mapping[str, str], trial_id: str) -> None:
+        """Remove each image every tag of which names its compose project (``<project>-<service>`` or
+        ``<project>_<service>``): compose built it for that project alone. ``rmi`` without ``-f``
+        leaves an image that another container still uses."""
+        for image, project in built.items():
+            try:
+                res = self._run(
+                    [rt, "image", "inspect", "--format", "{{json .RepoTags}}", image],
+                    capture_output=True,
+                    text=True,
+                    timeout=self.timeout_s,
+                    check=False,
+                )
+                tags = json.loads(res.stdout or "null") if res.returncode == 0 else None
+            except (OSError, subprocess.TimeoutExpired, ValueError):
+                continue
+            if not isinstance(tags, list) or not tags:
+                continue
+            names = [str(t).rsplit(":", 1)[0].rsplit("/", 1)[-1] for t in tags]
+            if not all(n.startswith((f"{project}-", f"{project}_")) for n in names):
+                continue  # a tag names something else: not this project's own image
+            try:
+                done = self._run(
+                    [rt, "rmi", image], capture_output=True, text=True, timeout=self.timeout_s, check=False
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            if done.returncode != 0:
+                log.info("%s rmi of %s for %s left it (exit %s)", rt, image, trial_id, done.returncode)

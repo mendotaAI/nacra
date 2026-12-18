@@ -1144,3 +1144,34 @@ def test_a_real_trial_records_its_peak_memory(api, builders, make_worker, monkey
     assert worker.run_once().status == "committed"
     peak = api.last("commit_trial")["outcome"].metrics[PEAK_METRIC]
     assert peak >= 64 << 20
+
+
+@pytest.mark.parametrize("deferred", [True, False])
+def test_a_deferred_teardown_runs_after_the_slot_is_free(api, builders, make_worker, deferred):
+    """harness.options.defer_teardown: the trial's containers (and images built for them) are removed
+    by the worker's janitor in the background, so run_once returns before that teardown ends; drain
+    waits for it. Without the option the teardown stays inline, as before."""
+    worker = make_worker()
+    started, release = threading.Event(), threading.Event()
+    removed: list[str] = []
+
+    class SlowReaper:
+        def remove_labelled(self, trial_id):
+            started.set()
+            release.wait(10)
+            removed.append(trial_id)
+            return []
+
+    worker.reaper = worker.janitor._reaper = SlowReaper()
+    worker.start()
+    options = {"defer_teardown": True} if deferred else {}
+    trial = builders["trial"](command=AGENT, env={"TOY_MODE": "pass"}, options=options)
+    api.queue.append(builders["assignment"](trial))
+    if deferred:
+        assert worker.run_once().status == "committed"
+        assert started.wait(5) and removed == []  # the slot returned while the teardown still runs
+        release.set()
+        assert worker.janitor.drain(timeout_s=10) and removed == [trial.id]
+    else:
+        release.set()
+        assert worker.run_once().status == "committed" and removed == [trial.id]  # inline

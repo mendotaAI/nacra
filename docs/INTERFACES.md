@@ -2741,7 +2741,13 @@ runs unchanged (it fails open): `compose up|create|scale|watch` without `-f`, an
 `compose run` without `-f`, start unlabelled containers, which the reaper does not remove. So the reaper removes Harbor's containers after a cancel and, after a
 worker crash, when a worker starts on that work dir again (networks and volumes a killed Harbor
 left are not removed). A Harbor that starts containers through a runtime's API instead of its CLI
-is not labelled. `harness.options.label_containers: false` turns the wrappers off.
+is not labelled. `harness.options.label_containers: false` turns the wrappers off. `harness.options.defer_teardown: true`
+runs Harbor with `--no-delete` (Harbor's own teardown took about 5 s of a 27 s Docker trial when
+measured), and the worker removes the trial's labelled containers and the images compose built for
+them (every tag `<compose project>-<service>`; a shared base image is never removed, and `rmi` without
+`-f` keeps an image another container uses) after the trial is committed, in a background thread, so
+the slot takes its next trial at once; a worker that stops waits for those removals, and one that dies
+first leaves them to the reaper's sweep when a worker starts on that work dir again.
 
 ## 8. store
 

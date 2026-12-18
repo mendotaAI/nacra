@@ -20,8 +20,11 @@ pins), ``pass_threshold`` (reward at or above which ``passed`` is true; without 
 0/1 reward sets ``passed``), ``reward_key`` (which entry of the verifier's rewards is *the* reward,
 a key or a dotted path into nested maps; default ``reward``, or the only entry),
 ``quota_on_pass`` (``infra`` default, or ``count``; see **Classification**), ``quota_patterns``,
-``label_containers`` (``true`` default; see **Containers**) and the options of the staging
-transforms (:mod:`nacra.adapters.transforms`).
+``label_containers`` (``true`` default; see **Containers**), ``defer_teardown`` (``false`` default:
+``true`` runs Harbor with ``--no-delete``, and the worker removes the trial's containers and the
+images built for them after the trial is committed, in the background, so the slot is free at once;
+measured on a short Docker task, Harbor's own teardown took about 5 s of a 27 s trial) and the
+options of the staging transforms (:mod:`nacra.adapters.transforms`).
 
 **Containers.** The worker removes a trial's containers by the label ``nacra.trial=<trial id>``,
 after every attempt and, after a crash, when a worker starts on that work dir again; Harbor starts
@@ -736,6 +739,15 @@ class HarborAdapter:
             args += ["--env", str(options["env"])]
         if "extra_args" in options:
             args += expand(options["extra_args"], "extra_args")
+        defer = options.get("defer_teardown", False)
+        if not isinstance(defer, bool):
+            raise AdapterError(
+                RpcErrorCode.INVALID_PARAMS, "harness.options.defer_teardown must be a boolean"
+            )
+        if defer and "--no-delete" not in args:
+            # Harbor keeps the environment; the worker removes its containers and the images built
+            # for them after the trial is committed, off the slot's critical path
+            args.append("--no-delete")
         return args
 
     def _child_env(self, params: PrepareParams) -> dict[str, str]:

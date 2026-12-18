@@ -47,6 +47,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--n-attempts")
     p.add_argument("--agent-kwarg", action="append", default=[])
     p.add_argument("--env")
+    p.add_argument("--delete", action=argparse.BooleanOptionalAction, default=True)  # Harbor 0.27
     args = p.parse_args(argv[1:])
     kwargs = dict(kv.split("=", 1) for kv in args.agent_kwarg)
     mode = kwargs.get("mode", "pass")
