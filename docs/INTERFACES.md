@@ -2573,7 +2573,13 @@ a reported `completed` adds the commit warning above; the worker logs the rewrit
 run answered with neither `timed_out` nor `cancelled` (nobody stopped it) the worker moves the
 adapter's own metrics of those three names to `adapter.reported.*` too, so `reported.*` is only ever
 the record of a stopped run (the worker's, or the adapter's own for a run it answered `timed_out:
-true` and collected as `timeout`).
+true` and collected as `timeout`). The worker also records the trial's peak memory as
+`metrics["resources.mem_peak_bytes"]` (`nacra.worker.memwatch`, Linux): the larger of the summed
+resident memory of the adapter's process tree (sampled every 2 s from `/proc` below the adapter's
+`root_pids`) and the summed cgroup v2 `memory.peak` of the containers labelled `nacra.trial=<id>`
+(sampled every 10 s through the container runtime). An adapter's or program's own metric of that
+name moves to `adapter.resources.mem_peak_bytes`, so only the worker's measurement carries it;
+where neither source exists (macOS) the metric is absent.
 Example line: `{"jsonrpc":"2.0","id":2,"method":"run","params":{"timeout_s":3600}}`.
 
 **Trajectory format.** `CollectResult.trajectory_format` and `trajectory_format_version` (short
