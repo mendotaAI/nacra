@@ -433,9 +433,56 @@ class Task(NacraModel):
     updated_at: datetime
 
 
-class TaskVersion(NacraModel):
+RESOURCES_MEMORY_MB_MAX = 1 << 24
+"""The largest ``resources.memory_mb`` a spec may ask for (16 TiB)."""
+RESOURCES_CPUS_MAX = 4096.0
+"""The largest ``resources.cpus`` a spec may ask for."""
+
+
+class Resources(OmitWhenUnset, NacraModel):
+    """What one trial of an arm needs from its host (``harness.resources``): ``memory_mb`` (MiB) and
+    ``cpus`` (fractional CPUs). Placement uses them to pack trials by memory and to bound CPU
+    overcommit (``core.resources``); an adapter may also apply them to its sandbox. A trial without
+    ``resources`` counts only against the host's slots.
+
+    ``from_task: true`` takes each task's own ``task.toml`` ``[environment]`` ``memory_mb`` and
+    ``cpus`` (Harbor's names) for what the arm leaves out: the arm's values win, then the task's.
+    Every trial's spec carries the values it resolved to, never the flag, so only arms that opt in
+    key differently. Left out of the wire form while false."""
+
+    OMIT_WHEN_UNSET: ClassVar[frozenset[str]] = frozenset({"from_task"})
+
+    memory_mb: int | None = Field(default=None, ge=1, le=RESOURCES_MEMORY_MB_MAX)
+    cpus: float | None = Field(default=None, gt=0, le=RESOURCES_CPUS_MAX, allow_inf_nan=False)
+    from_task: bool = False
+
+    @model_validator(mode="after")
+    def _something(self) -> Resources:
+        if self.memory_mb is None and self.cpus is None and not self.from_task:
+            raise ValueError(
+                "resources needs memory_mb, cpus, from_task or a mix (leave resources out for none)"
+            )
+        return self
+
+    def resolve(self, task: Resources | None) -> Resources | None:
+        """What a trial of a task that declares ``task`` needs: these values, then the task's for
+        those left out when ``from_task``; ``None`` when that leaves nothing."""
+        if not self.from_task:
+            return self
+        memory_mb = self.memory_mb if self.memory_mb is not None else (task.memory_mb if task else None)
+        cpus = self.cpus if self.cpus is not None else (task.cpus if task else None)
+        if memory_mb is None and cpus is None:
+            return None
+        return Resources(memory_mb=memory_mb, cpus=cpus)
+
+
+class TaskVersion(OmitWhenUnset, NacraModel):
     """An immutable task version. ``id`` is the git tree id of the task directory, so a
-    tree-identical merge or revert yields the same id and keeps its evidence."""
+    tree-identical merge or revert yields the same id and keeps its evidence. ``resources``: what
+    its ``task.toml`` ``[environment]`` declares (``memory_mb``, ``cpus``), which arms that set
+    ``harness.resources.from_task`` use; left out of the wire form while unset."""
+
+    OMIT_WHEN_UNSET: ClassVar[frozenset[str]] = frozenset({"resources"})
 
     id: GitOid
     task: Name
@@ -449,6 +496,7 @@ class TaskVersion(NacraModel):
     labels: LabelMap = Field(default_factory=dict)  # task.toml [metadata] strings + registry labels
     author: Principal | None = None  # who committed it (separation of duties uses author.user)
     created_at: datetime
+    resources: Resources | None = None  # task.toml [environment] memory_mb / cpus, if declared
 
     @field_validator("subtrees")
     @classmethod
@@ -1190,28 +1238,6 @@ def _finite(value: dict[str, Any], what: str) -> dict[str, Any]:
     if errors:
         raise ValidationError.from_exception_data(what, errors)
     return value
-
-
-RESOURCES_MEMORY_MB_MAX = 1 << 24
-"""The largest ``resources.memory_mb`` a spec may ask for (16 TiB)."""
-RESOURCES_CPUS_MAX = 4096.0
-"""The largest ``resources.cpus`` a spec may ask for."""
-
-
-class Resources(NacraModel):
-    """What one trial of an arm needs from its host (``harness.resources``): ``memory_mb`` (MiB) and
-    ``cpus`` (fractional CPUs). Placement uses them to pack trials by memory and to bound CPU
-    overcommit (``core.resources``); an adapter may also apply them to its sandbox. A trial without
-    ``resources`` counts only against the host's slots."""
-
-    memory_mb: int | None = Field(default=None, ge=1, le=RESOURCES_MEMORY_MB_MAX)
-    cpus: float | None = Field(default=None, gt=0, le=RESOURCES_CPUS_MAX, allow_inf_nan=False)
-
-    @model_validator(mode="after")
-    def _something(self) -> Resources:
-        if self.memory_mb is None and self.cpus is None:
-            raise ValueError("resources needs memory_mb, cpus or both (leave resources out for none)")
-        return self
 
 
 class HarnessSpec(OmitWhenUnset, NacraModel):

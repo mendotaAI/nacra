@@ -48,7 +48,9 @@ from nacra.control.reconciler import (
     build_trial_spec,
     desired_trials,
     diff,
+    entry_task_resources,
     satisfies_key,
+    task_resources_entry,
     trial_entry,
 )
 from nacra.control.repo import (
@@ -3304,7 +3306,10 @@ class ControlService:
 
     @staticmethod
     def _entries(created: Sequence[DesiredTrial]) -> list[dict[str, Any]]:
-        return [{"dep_key": d.spec.dep_key, "labels": dict(d.labels)} for d in created]
+        return [
+            {"dep_key": d.spec.dep_key, "labels": dict(d.labels), **task_resources_entry(d.task_resources)}
+            for d in created
+        ]
 
     def _apply(
         self,
@@ -3343,9 +3348,13 @@ class ControlService:
                 dep_key=extra["dep_key"],
                 kind=planned.kind,
                 index=planned.index,
+                task_resources=entry_task_resources(extra),
             )
             desired = DesiredTrial(
-                spec=trial_spec, key=trial_spec.key(), labels=dict(extra.get("labels") or {})
+                spec=trial_spec,
+                key=trial_spec.key(),
+                labels=dict(extra.get("labels") or {}),
+                task_resources=entry_task_resources(extra),
             )
             if desired.key != planned.key:
                 raise Conflict(

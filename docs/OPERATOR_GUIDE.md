@@ -294,6 +294,17 @@ arms:
       resources: {memory_mb: 4096, cpus: 1}
 ```
 
+Tasks in one suite often need very different amounts. Harbor tasks already say what they need in
+`task.toml` (`[environment]` `memory_mb` and `cpus`); `from_task: true` uses those, task by task:
+
+```yaml
+      resources: {from_task: true}            # each task's own [environment] memory_mb and cpus
+      resources: {from_task: true, cpus: 2}   # the arm's values win; the task fills in the rest
+```
+
+Each trial records the values it resolved to. A task that declares neither counts only against
+slots. Arms without `from_task` never read `[environment]`, so their trials key as before.
+
 A host then takes a trial only while the `memory_mb` of its active trials plus the new one fits in
 its memory less `scheduler.memory_reserve_mb`, and their `cpus` fit in its CPUs times
 `scheduler.cpu_overcommit` (`core.resources`). Memory is never overcommitted; CPU is, because waiting

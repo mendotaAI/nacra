@@ -68,6 +68,7 @@ from nacra.core.ids import IdPrefix, canonical_json, is_git_oid, new_id, parse_i
 from nacra.core.models import (
     SUBTREE_PATHS,
     Principal,
+    Resources,
     Task,
     TaskSubtree,
     TaskVersion,
@@ -106,6 +107,7 @@ from nacra.tasks.layout import (
     check_label_values,
     check_task_name,
     discover_task_dirs,
+    environment_resources,
     is_task_dir,
     metadata_label_report,
     metadata_labels,
@@ -288,6 +290,7 @@ class _TreeInfo:
     subtrees: dict[TaskSubtree, str | None]
     toml_labels: dict[str, str]
     toml_skipped: tuple[tuple[str, str], ...] = ()  # [metadata] keys that are not labels, and why
+    toml_resources: Resources | None = None  # [environment] memory_mb / cpus (from_task arms)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1967,6 +1970,7 @@ class GitTaskStore:
             labels={**tinfo.toml_labels, **registry},
             author=info.principal,
             created_at=info.committed_at,
+            resources=tinfo.toml_resources,
         )
 
     def _history(self, task: str) -> _History:
@@ -2049,7 +2053,10 @@ class GitTaskStore:
                         toml = blob[1] if blob else None
                     labels, skipped = metadata_label_report(toml)
                     self._trees[tree] = _TreeInfo(
-                        subtrees=subtrees, toml_labels=labels, toml_skipped=tuple(skipped)
+                        subtrees=subtrees,
+                        toml_labels=labels,
+                        toml_skipped=tuple(skipped),
+                        toml_resources=environment_resources(toml),
                     )
         return {t: self._trees[t] for t in trees}
 

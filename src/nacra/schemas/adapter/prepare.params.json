@@ -162,7 +162,7 @@
     },
     "Resources": {
       "additionalProperties": false,
-      "description": "What one trial of an arm needs from its host (``harness.resources``): ``memory_mb`` (MiB) and\n``cpus`` (fractional CPUs). Placement uses them to pack trials by memory and to bound CPU\novercommit (``core.resources``); an adapter may also apply them to its sandbox. A trial without\n``resources`` counts only against the host's slots.",
+      "description": "What one trial of an arm needs from its host (``harness.resources``): ``memory_mb`` (MiB) and\n``cpus`` (fractional CPUs). Placement uses them to pack trials by memory and to bound CPU\novercommit (``core.resources``); an adapter may also apply them to its sandbox. A trial without\n``resources`` counts only against the host's slots.\n\n``from_task: true`` takes each task's own ``task.toml`` ``[environment]`` ``memory_mb`` and\n``cpus`` (Harbor's names) for what the arm leaves out: the arm's values win, then the task's.\nEvery trial's spec carries the values it resolved to, never the flag, so only arms that opt in\nkey differently. Left out of the wire form while false.",
       "properties": {
         "cpus": {
           "anyOf": [
@@ -177,6 +177,11 @@
           ],
           "default": null,
           "title": "Cpus"
+        },
+        "from_task": {
+          "default": false,
+          "title": "From Task",
+          "type": "boolean"
         },
         "memory_mb": {
           "anyOf": [

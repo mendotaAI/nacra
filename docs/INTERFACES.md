@@ -194,9 +194,12 @@ verdict, carry their own).
 - **Campaign spec** (`CampaignSpec`, file `campaign.yaml`, example in `examples/campaign.yaml`):
   `version: 1`, `name`, `tasks` (names / labels / CEL `expr`), `arms[]` (`name`, `harness{kind,
   version, agent, agent_version, command, transforms, options, resources}` (`resources{memory_mb,
-  cpus}`, optional: what one trial needs from its host, MiB and fractional CPUs, at least one of
-  them; carried on every trial of the arm for placement and for an adapter to apply; omitted from
-  the spec's wire form and trial keys when unset), `model`, `accounts[]` (the launching
+  cpus, from_task}`, optional: what one trial needs from its host, MiB and fractional CPUs, at
+  least one of them or `from_task`; with `from_task: true` each task's `task.toml`
+  `[environment]` `memory_mb` (a whole number) and `cpus` fill in what the arm leaves out, the arm's
+  values winning; each trial's spec carries the values it resolved to, never `from_task`, and none
+  when that leaves nothing; carried on every trial of the arm for placement and for an adapter to
+  apply; omitted from the spec's wire form and trial keys when unset, and `from_task` when false), `model`, `accounts[]` (the launching
   user's own), `k`, `kinds`, `env` (non-secret; secret-looking names are rejected, and so is a value
   no exec can take: a NUL byte, a lone surrogate, or `KEY=VALUE` of 131072 bytes or more, the Linux
   `MAX_ARG_STRLEN` with its NUL; each error is at `arms.N.env.<key>`), `timeout_s`,

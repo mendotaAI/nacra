@@ -5,8 +5,10 @@ from __future__ import annotations
 import pytest
 
 from nacra.core.errors import InvalidRequest
+from nacra.core.models import Resources
 from nacra.tasks.layout import (
     check_label_values,
+    environment_resources,
     metadata_label_report,
     metadata_labels,
     parse_task_toml,
@@ -119,3 +121,26 @@ def test_an_unquoted_dotted_key_is_named_in_the_skipped_labels():
         b'[metadata]\ntags = ["a"]\nlimits.cpu = 2\n[metadata.author]\nname = "x"\nemails = ["a@b"]\n'
     )
     assert metadata_label_report(structured) == ({}, [])  # a number or an array inside: silent
+
+
+# ------------------------------------------------------------------- [environment] resources (#10)
+
+
+@pytest.mark.parametrize(
+    ("toml", "expected"),
+    [
+        ("[environment]\nmemory_mb = 2048\ncpus = 1\n", Resources(memory_mb=2048, cpus=1)),
+        ("[environment]\ncpus = 0.5\n", Resources(cpus=0.5)),
+        ("[environment]\nmemory_mb = 512\ncpus = true\n", Resources(memory_mb=512)),  # a bool is no count
+        ('[environment]\nmemory_mb = "2G"\n', None),  # not a whole number of MiB
+        ("[environment]\nmemory_mb = 0\ncpus = -1\n", None),  # out of range
+        ("[environment]\nmemory_mb = 2048.5\n", None),
+        ("[environment]\ncpus = nan\n", None),
+        ('[environment]\ndocker_image = "x"\n', None),
+        ('[metadata]\nsuite = "toy"\n', None),
+        ("not toml [", None),
+        ("", None),
+    ],
+)
+def test_environment_resources(toml: str, expected: Resources | None) -> None:
+    assert environment_resources(toml.encode()) == expected

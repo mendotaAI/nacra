@@ -10,6 +10,10 @@ All notable changes to **Nacra** are documented in this file.
   staleness is a difference of ordinals. Part of no trial key, so applying a new version re-plans
   nothing. Runs see it as `NACRA_POLICY_VERSION`; the catalog has `trials.policy_version` and
   `trials.policy_seq`. Omitted from every wire form when unset.
+- **`harness.resources.from_task`** (#10): an arm takes each task's own `task.toml`
+  `[environment]` `memory_mb` and `cpus` (Harbor's names) for what it leaves out, so a mixed suite is
+  packed task by task. Each trial's spec carries the resolved values; arms that do not opt in key
+  exactly as before. `TaskVersion.resources` shows what a task declares.
 
 ## [0.2.1] - Package metadata
 

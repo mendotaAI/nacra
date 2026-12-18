@@ -71,6 +71,7 @@ from nacra.core.models import (
     WorkspaceStage,
 )
 from nacra.policy.verdicts import PolicyVerdictMachine
+from nacra.tasks.layout import environment_resources
 
 # ==================================================================================== task store
 
@@ -145,6 +146,7 @@ class FakeTaskStore:
             labels=merged,
             author=author,
             created_at=now,
+            resources=environment_resources(files.get("task.toml", "").encode()),  # as the real store
         )
         if existing is None:
             self.versions.setdefault(task, []).append(version)

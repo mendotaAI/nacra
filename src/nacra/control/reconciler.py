@@ -32,6 +32,7 @@ from nacra.core.models import (
     CampaignSpec,
     EvidenceKind,
     PlannedTrial,
+    Resources,
     TaskVersion,
     Trial,
     TrialSpec,
@@ -45,7 +46,9 @@ __all__ = [
     "build_trial_spec",
     "desired_trials",
     "diff",
+    "entry_task_resources",
     "satisfies_key",
+    "task_resources_entry",
     "trial_entry",
 ]
 
@@ -65,8 +68,14 @@ def build_trial_spec(
     dep_key: str,
     kind: EvidenceKind,
     index: int,
+    task_resources: Resources | None = None,
 ) -> TrialSpec:
-    """The immutable request part of one trial of ``arm`` (shared by planning and projection)."""
+    """The immutable request part of one trial of ``arm`` (shared by planning and projection).
+    ``task_resources``: what the task version declares, which an arm with
+    ``harness.resources.from_task`` resolves against (the spec then carries the resolved values)."""
+    harness = arm.harness
+    if harness.resources is not None and harness.resources.from_task:
+        harness = harness.model_copy(update={"resources": harness.resources.resolve(task_resources)})
     return TrialSpec(
         campaign=spec.name,
         arm=arm.name,
@@ -75,7 +84,7 @@ def build_trial_spec(
         dep_key=dep_key,
         kind=EvidenceKind(kind),
         index=index,
-        harness=arm.harness,
+        harness=harness,
         model=arm.model,
         accounts=list(arm.accounts),
         env=dict(arm.env),
@@ -92,6 +101,8 @@ class DesiredTrial:
     spec: TrialSpec
     key: str
     labels: Mapping[str, str] = field(default_factory=dict)
+    # the task version's declared resources, kept when the arm resolves against them (from_task)
+    task_resources: Resources | None = None
 
     @property
     def planned(self) -> PlannedTrial:
@@ -118,7 +129,20 @@ def trial_entry(trial_id: str, desired: DesiredTrial) -> dict[str, Any]:
         "kind": s.kind.value,
         "index": s.index,
         "labels": dict(desired.labels),
+        **task_resources_entry(desired.task_resources),
     }
+
+
+def task_resources_entry(resources: Resources | None) -> dict[str, Any]:
+    """The ``task_resources`` of an event or plan entry: what a ``from_task`` arm resolved against,
+    so the projector rebuilds the same trial spec (absent for every other trial)."""
+    return {"task_resources": resources.model_dump(mode="json")} if resources is not None else {}
+
+
+def entry_task_resources(entry: Mapping[str, Any]) -> Resources | None:
+    """The ``task_resources`` an entry recorded (:func:`task_resources_entry`), or ``None``."""
+    raw = entry.get("task_resources")
+    return Resources.model_validate(raw) if raw else None
 
 
 def desired_trials(
@@ -135,6 +159,8 @@ def desired_trials(
         for arm_pos, arm in enumerate(spec.arms):
             for kind_pos, kind in enumerate(dict.fromkeys(arm.kinds)):
                 dep_key = version.dep_key(kind)
+                from_task = arm.harness.resources is not None and arm.harness.resources.from_task
+                task_resources = version.resources if from_task else None
                 for index in range(arm.k):
                     trial_spec = build_trial_spec(
                         spec,
@@ -144,8 +170,14 @@ def desired_trials(
                         dep_key=dep_key,
                         kind=kind,
                         index=index,
+                        task_resources=task_resources,
                     )
-                    desired = DesiredTrial(spec=trial_spec, key=trial_spec.key(), labels=dict(version.labels))
+                    desired = DesiredTrial(
+                        spec=trial_spec,
+                        key=trial_spec.key(),
+                        labels=dict(version.labels),
+                        task_resources=task_resources,
+                    )
                     out.append(((index, version.task, arm_pos, kind_pos), desired))
     out.sort(key=lambda item: item[0])
     return [d for _, d in out]

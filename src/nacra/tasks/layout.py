@@ -12,6 +12,7 @@ gitlinks) or symlinks that point outside the task or across subtrees.
 from __future__ import annotations
 
 import datetime as dt
+import math
 import posixpath
 import re
 import tomllib
@@ -21,7 +22,13 @@ from pathlib import Path
 
 from nacra.core.errors import InvalidRequest
 from nacra.core.links import resolve_in_tree
-from nacra.core.models import SUBTREE_PATHS, TaskSubtree
+from nacra.core.models import (
+    RESOURCES_CPUS_MAX,
+    RESOURCES_MEMORY_MB_MAX,
+    SUBTREE_PATHS,
+    Resources,
+    TaskSubtree,
+)
 from nacra.core.paths import member_path_problem
 
 __all__ = [
@@ -38,6 +45,7 @@ __all__ = [
     "check_label_values",
     "check_task_name",
     "discover_task_dirs",
+    "environment_resources",
     "is_task_dir",
     "metadata_label_report",
     "metadata_labels",
@@ -310,6 +318,41 @@ def _dotted_string_leaves(prefix: str, table: Mapping[str, object]) -> list[str]
         else:
             return []
     return paths
+
+
+def environment_resources(data: bytes | None) -> Resources | None:
+    """What ``task.toml``'s ``[environment]`` table declares a trial needs: ``memory_mb`` (a whole
+    number of MiB) and ``cpus`` (a positive number), Harbor's names (task schema 1.1). A value that
+    is missing, of another type or out of range is left out; ``None`` when neither is usable or the
+    file is not TOML (imports reject such files up front). Arms read it only with
+    ``harness.resources.from_task``."""
+    if not data:
+        return None
+    try:
+        doc = parse_task_toml(data)
+    except InvalidRequest:
+        return None
+    env = doc.get("environment")
+    if not isinstance(env, dict):
+        return None
+    memory = env.get("memory_mb")
+    cpus = env.get("cpus")
+    memory_mb = (
+        memory
+        if isinstance(memory, int) and not isinstance(memory, bool) and 1 <= memory <= RESOURCES_MEMORY_MB_MAX
+        else None
+    )
+    cpu_count = (
+        float(cpus)
+        if isinstance(cpus, int | float)
+        and not isinstance(cpus, bool)
+        and math.isfinite(cpus)
+        and 0 < cpus <= RESOURCES_CPUS_MAX
+        else None
+    )
+    if memory_mb is None and cpu_count is None:
+        return None
+    return Resources(memory_mb=memory_mb, cpus=cpu_count)
 
 
 def metadata_label_report(data: bytes | None) -> tuple[dict[str, str], list[tuple[str, str]]]:

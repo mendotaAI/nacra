@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 from nacra.control import kinds as ck
 from nacra.control.db import PROJECTION_TABLES, SPEND_BACKFILL_KEY, Database, dumps, recorded_cost
 from nacra.control.eventlog import event_from_row
-from nacra.control.reconciler import build_trial_spec
+from nacra.control.reconciler import build_trial_spec, entry_task_resources
 
 if TYPE_CHECKING:
     from nacra.control.repo import TrialParseCache
@@ -387,6 +387,7 @@ class Projector:
                 dep_key=entry["dep_key"],
                 kind=EvidenceKind(entry["kind"]),
                 index=entry["index"],
+                task_resources=entry_task_resources(entry),
             )
             trial = Trial(
                 id=entry["id"],

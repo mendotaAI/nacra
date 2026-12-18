@@ -958,7 +958,8 @@ class Scheduler:
         if free > 0:  # a host with no slot is refused already; skip the reservation query
             short = self._resources_refusal(
                 host,
-                harness,
+                # the trial's own spec: an arm with resources.from_task resolves them per task
+                trial.spec.harness if trial is not None else harness,
                 reserved,
                 campaign=campaign.name if campaign is not None else (trial.spec.campaign if trial else None),
                 arm=arm_name,
