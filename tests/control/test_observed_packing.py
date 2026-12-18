@@ -74,12 +74,7 @@ def test_packing_follows_the_observed_peaks_once_there_are_enough(observed_env: 
     assert scheduler.observed_memory_mb(*key) == 1250  # p95 1000 MiB plus 25%
     leased = [env.lease(host) for _ in range(5)]
     assert all(a is not None for a in leased)  # 5 x 1250 MiB: far more than 2 x 6000 would allow
-    queued = (
-        next(t for t in env.plane.repo.trials(campaign="camp") if t.host is None)
-        if any(t.host is None for t in env.plane.repo.trials(campaign="camp"))
-        else None
-    )
-    assert queued is None  # all 8 trials placed
+    assert all(t.host is not None for t in env.plane.repo.trials(campaign="camp"))  # all 8 placed
 
 
 def test_too_few_samples_keep_the_request(observed_env: Env) -> None:

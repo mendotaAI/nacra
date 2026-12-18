@@ -1366,7 +1366,13 @@ seq, and exits 1 when the chain is broken.
   is oversubscribed while memory never is), and a fresh live load must show at least its `memory_mb`
   plus the reserve available; reservations are counted again inside the lease transaction, so two
   polls never take the same memory; a trial without resources counts only against slots, and the
-  refusal stamp of a campaign none of whose arms declares resources is unchanged), `core.facts`, `core.runtime`,
+  refusal stamp of a campaign none of whose arms declares resources is unchanged; with
+  `scheduler.memory_basis: observed` a trial's memory counts as the p95 of the
+  `resources.mem_peak_bytes` the worker measured on the latest committed trials (at most 200) of
+  the same campaign, arm and task version, plus `scheduler.observed_margin` (default 0.25), and as its
+  request while fewer than `scheduler.observed_min_samples` (default 5) exist, so a new task version
+  starts from the request; the value is reused for 30 s, and `explain_placement` says when it is the
+  observed one), `core.facts`, `core.runtime`,
   `core.adapter` (the worker reports `HostFacts.adapters` and the harness kind is not among them),
   `core.harness.version` (the trial pins a `harness.version` the host's adapter for its kind does
   not list in `HostFacts.harness_versions`, and that adapter declares capability `exact-versions` in
