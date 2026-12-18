@@ -1341,8 +1341,10 @@ class Worker:
         op_id = polls.op_id(self.host.id) if polls is not None else None
         try:
             load = self._load.read() if HOST_LOAD in self.features else None  # an older nacrad refuses it
+            # passed only when there is one: a poll without it is the call it always was
+            extra = {"load": load} if load is not None else {}
             assignment = self.api.lease_trial(
-                self.host.id, free_slots=self._free_slots(), timeout_s=timeout, op_id=op_id, load=load
+                self.host.id, free_slots=self._free_slots(), timeout_s=timeout, op_id=op_id, **extra
             )
         except NacraError as exc:
             if isinstance(exc, Unavailable) and exc.details.get("reason") == "version_skew":
