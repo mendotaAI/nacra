@@ -121,6 +121,7 @@ __all__ = [
     "Principal",
     "ProviderKind",
     "ReleaseLogs",
+    "Resources",
     "Role",
     "StopWhen",
     "Task",
@@ -1174,7 +1175,32 @@ def _finite(value: dict[str, Any], what: str) -> dict[str, Any]:
     return value
 
 
-class HarnessSpec(NacraModel):
+RESOURCES_MEMORY_MB_MAX = 1 << 24
+"""The largest ``resources.memory_mb`` a spec may ask for (16 TiB)."""
+RESOURCES_CPUS_MAX = 4096.0
+"""The largest ``resources.cpus`` a spec may ask for."""
+
+
+class Resources(NacraModel):
+    """What one trial of an arm needs from its host (``harness.resources``): ``memory_mb`` (MiB) and
+    ``cpus`` (fractional CPUs). Placement uses them to pack trials by memory and to bound CPU
+    overcommit (``core.resources``); an adapter may also apply them to its sandbox. A trial without
+    ``resources`` counts only against the host's slots."""
+
+    memory_mb: int | None = Field(default=None, ge=1, le=RESOURCES_MEMORY_MB_MAX)
+    cpus: float | None = Field(default=None, gt=0, le=RESOURCES_CPUS_MAX, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _something(self) -> Resources:
+        if self.memory_mb is None and self.cpus is None:
+            raise ValueError("resources needs memory_mb, cpus or both (leave resources out for none)")
+        return self
+
+
+class HarnessSpec(OmitWhenUnset, NacraModel):
+    # resources came after the wire form was fixed: a spec without it keys and serializes as before
+    OMIT_WHEN_UNSET: ClassVar[frozenset[str]] = frozenset({"resources"})
+
     kind: Name  # adapter name: "command" or "harbor" in v0.1
     version: str | None = None  # harbor: exact pinned version (recorded with the lock hash)
     agent: str | None = None  # harbor agent, e.g. "terminus-2", "claude-code"
@@ -1182,6 +1208,7 @@ class HarnessSpec(NacraModel):
     command: list[str] | None = None  # command adapter: argv, run inside the task's environment
     transforms: list[Name] = Field(default_factory=list)  # named, tested staging transforms
     options: dict[str, Any] = Field(default_factory=dict)  # adapter-specific, never secrets
+    resources: Resources | None = None  # what one trial needs from its host (placement)
 
     @field_validator("options")
     @classmethod

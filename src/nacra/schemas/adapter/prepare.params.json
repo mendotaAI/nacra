@@ -62,6 +62,17 @@
           "title": "Options",
           "type": "object"
         },
+        "resources": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Resources"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "transforms": {
           "items": {
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
@@ -147,6 +158,42 @@
         "provider"
       ],
       "title": "MaterializedCredential",
+      "type": "object"
+    },
+    "Resources": {
+      "additionalProperties": false,
+      "description": "What one trial of an arm needs from its host (``harness.resources``): ``memory_mb`` (MiB) and\n``cpus`` (fractional CPUs). Placement uses them to pack trials by memory and to bound CPU\novercommit (``core.resources``); an adapter may also apply them to its sandbox. A trial without\n``resources`` counts only against the host's slots.",
+      "properties": {
+        "cpus": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 4096.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cpus"
+        },
+        "memory_mb": {
+          "anyOf": [
+            {
+              "maximum": 16777216,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Memory Mb"
+        }
+      },
+      "title": "Resources",
       "type": "object"
     },
     "TrialSpec": {
