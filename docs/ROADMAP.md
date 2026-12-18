@@ -1,5 +1,9 @@
 # Roadmap
 
+<p align="center">
+  <img src="assets/roadmap.png" alt="Nacra roadmap: four phases. 1, resource-aware scheduling (issues 9 to 13), in progress. 2, sandbox efficiency (14 to 16). 3, snapshot and resume (17 to 21). 4, RL data loop (22 to 24). Kept in every phase: mechanisms in core and decisions in CEL policies, rewards only on genuine verdicts, secrets never leave the worker." width="100%">
+</p>
+
 Generating evaluation data and RL rollouts is the part of RL that sits outside the training algorithm and the trainer. Trainers reuse pretraining engines and the algorithms are fairly settled, so most of the remaining cost is in the rollouts themselves:
 
 - **Packing sandboxes.** Agent sandboxes hold a lot of memory while using little CPU, since most of the time they wait on a model.

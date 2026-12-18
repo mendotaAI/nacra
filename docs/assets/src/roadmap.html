@@ -1,0 +1,170 @@
+<!doctype html>
+<!--
+  Nacra roadmap, v5 visual language (paper/ink + one Klein-blue accent, Inter + JetBrains Mono).
+  Canvas 1280 x 652 CSS px; rendered at 2x to docs/assets/roadmap.png with headless Chrome
+  (--force-device-scale-factor=2 --window-size=1280,652), Inter and JetBrains Mono (SIL OFL) inlined from fonts/fonts.css.
+-->
+<html>
+<head>
+<meta charset="utf-8" />
+<link href="fonts/fonts.css" rel="stylesheet" />
+<style>
+  :root { --ink: #121110; --ink2: #4F4C46; --ink3: #8F8A80; --rule: #CFC8B8; --blue: #1F3BEA; --paper: #FFFFFF; --tint: #F6F3EC; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 652px; background: var(--paper); }
+  body { position: relative; font-family: Inter, Helvetica, Arial, sans-serif; color: var(--ink); overflow: hidden; }
+  .abs { position: absolute; }
+  .mono { font-family: "JetBrains Mono", monospace; }
+  .kicker { font: 600 13px "JetBrains Mono", monospace; letter-spacing: .14em; text-transform: uppercase; color: var(--ink2); }
+  .kicker b { color: var(--blue); font-weight: 700; }
+  h1 { font-weight: 700; font-size: 34px; letter-spacing: -0.035em; line-height: 1.05; }
+  .lede { font-size: 16px; color: var(--ink2); letter-spacing: -0.01em; line-height: 1.35; }
+  .lede em { font-style: normal; color: var(--ink); font-weight: 600; }
+
+  /* timeline */
+  .track { position: absolute; left: 40px; right: 40px; top: 177px; height: 1.5px; background: var(--ink); }
+  .node { position: absolute; top: 170px; width: 16px; height: 16px; border: 2px solid var(--ink); background: var(--paper); }
+  .node.now { background: var(--blue); border-color: var(--blue); }
+  .when { position: absolute; top: 144px; font: 600 12px "JetBrains Mono", monospace; letter-spacing: .12em; text-transform: uppercase; color: var(--ink3); white-space: nowrap; }
+  .when b { color: var(--ink); font-weight: 700; margin-right: 8px; }
+  .when.now { color: var(--blue); }
+  .when.now b { color: var(--blue); }
+
+  /* phase columns */
+  .col { position: absolute; top: 206px; width: 285px; height: 338px; border: 1.5px solid var(--ink); background: var(--paper); padding: 14px 16px 0; }
+  .col.now { border-color: var(--blue); box-shadow: inset 0 3px 0 var(--blue); }
+  .glyph { position: absolute; right: 14px; top: 14px; }
+  .t { font-weight: 700; font-size: 20px; letter-spacing: -0.03em; line-height: 1.08; width: 190px; height: 44px; display: flex; align-items: flex-end; }
+  .cost { margin-top: 8px; font: 600 11.5px "JetBrains Mono", monospace; letter-spacing: .07em; text-transform: uppercase; color: var(--blue); line-height: 1.35; }
+  ul { list-style: none; margin-top: 12px; border-top: 1px solid var(--rule); }
+  li { display: flex; gap: 10px; align-items: baseline; padding: 7px 0; white-space: nowrap; border-bottom: 1px solid var(--rule); font-size: 13.75px; line-height: 1.25; letter-spacing: -0.015em; }
+  li .n { font: 600 12px "JetBrains Mono", monospace; color: var(--ink3); width: 28px; flex: none; }
+  li code { font-family: "JetBrains Mono", monospace; font-size: 12.5px; letter-spacing: 0; }
+  .out { position: absolute; left: 16px; right: 16px; bottom: 12px; display: flex; gap: 9px; align-items: center; font-size: 14px; font-weight: 600; letter-spacing: -0.015em; }
+  .out .arrow { font: 700 13px "JetBrains Mono", monospace; color: var(--blue); }
+  .sq { display: inline-block; width: 10px; height: 10px; background: var(--ink); }
+  .sq.h { background: transparent; border: 2px solid var(--blue); }
+
+  /* invariants */
+  .band { position: absolute; left: 40px; right: 40px; top: 566px; height: 48px; background: var(--tint); border-left: 4px solid var(--ink); display: flex; align-items: center; gap: 22px; padding: 0 18px; white-space: nowrap; }
+  .band .k { font: 700 12px "JetBrains Mono", monospace; letter-spacing: .12em; text-transform: uppercase; color: var(--ink); }
+  .band .i { font-size: 14.5px; color: var(--ink2); letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; }
+  .band .i::before { content: ""; width: 6px; height: 6px; background: var(--blue); display: inline-block; }
+  .foot { position: absolute; left: 40px; right: 40px; top: 626px; display: flex; justify-content: space-between; font: 500 11.5px "JetBrains Mono", monospace; letter-spacing: .06em; color: var(--ink3); }
+</style>
+</head>
+<body>
+
+<!-- ============================ header ============================ -->
+<div class="abs kicker" style="left:40px; top:36px"><b>Nacra</b> &nbsp;·&nbsp; Roadmap</div>
+<div class="abs" style="left:40px; top:60px"><h1>Rollout infrastructure, phase by phase</h1></div>
+<div class="abs lede" style="left:40px; top:110px; width:1200px">
+  Producing evaluation data and RL rollouts is <em>RL without the trainer</em>: the cost is in sandboxes, not
+  algorithms. Each phase removes one part of it.
+</div>
+<!-- legend, top right -->
+<div class="abs mono" style="right:40px; top:40px; font-size:11.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--ink3); text-align:right; line-height:1.9">
+  <span style="display:inline-block; width:12px; height:12px; background:var(--blue); vertical-align:-1px; margin-right:8px"></span>in progress<br>
+  <span style="display:inline-block; width:12px; height:12px; border:2px solid var(--ink); vertical-align:-1px; margin-right:8px"></span>planned
+</div>
+
+<!-- ============================ timeline ============================ -->
+<div class="track"></div>
+<div class="node now" style="left:40px"></div>
+<div class="node" style="left:345px"></div>
+<div class="node" style="left:650px"></div>
+<div class="node" style="left:955px"></div>
+<div class="when now" style="left:66px"><b>01</b>In progress</div>
+<div class="when" style="left:371px"><b>02</b>Next</div>
+<div class="when" style="left:676px"><b>03</b>Planned</div>
+<div class="when" style="left:981px"><b>04</b>Planned</div>
+
+<!-- ============================ phase 1 ============================ -->
+<div class="col now" style="left:40px">
+  <svg class="glyph" width="58" height="44" viewBox="0 0 58 44">
+    <rect x="1" y="1" width="56" height="42" fill="none" stroke="#121110" stroke-width="1.5"/>
+    <rect x="6" y="6" width="20" height="14" fill="#121110"/><rect x="29" y="6" width="9" height="14" fill="#121110"/>
+    <rect x="41" y="6" width="11" height="14" fill="#121110"/><rect x="6" y="23" width="12" height="15" fill="#121110"/>
+    <rect x="21" y="23" width="17" height="15" fill="#121110"/><rect x="41" y="23" width="11" height="15" fill="none" stroke="#1F3BEA" stroke-width="2"/>
+  </svg>
+  <div class="t">Resource-aware scheduling</div>
+  <div class="cost">Memory-bound slots,<br>idle CPU</div>
+  <ul>
+    <li><span class="n">#9</span><span>Live host load for policies</span></li>
+    <li><span class="n">#10</span><span>Trials declare memory &amp; CPU</span></li>
+    <li><span class="n">#11</span><span>Pack memory, overcommit CPU</span></li>
+    <li><span class="n">#12</span><span>Pack by observed peak memory</span></li>
+    <li><span class="n">#13</span><span>Density benchmark &amp; guide</span></li>
+  </ul>
+  <div class="out"><span class="arrow">→</span>More trials per host, no OOM</div>
+</div>
+
+<!-- ============================ phase 2 ============================ -->
+<div class="col" style="left:345px">
+  <svg class="glyph" width="58" height="44" viewBox="0 0 58 44">
+    <rect x="13" y="1" width="40" height="26" fill="none" stroke="#8F8A80" stroke-width="1.5"/>
+    <rect x="8" y="8" width="40" height="26" fill="#FFFFFF" stroke="#4F4C46" stroke-width="1.5"/>
+    <rect x="3" y="15" width="40" height="26" fill="#FFFFFF" stroke="#121110" stroke-width="1.5"/>
+    <rect x="9" y="22" width="9" height="9" fill="#1F3BEA"/><rect x="21" y="22" width="9" height="9" fill="#121110"/>
+  </svg>
+  <div class="t">Sandbox efficiency</div>
+  <div class="cost">Cold starts,<br>memory held while idle</div>
+  <ul>
+    <li><span class="n">#14</span><span>Image locality &amp; pre-pull</span></li>
+    <li><span class="n">#15</span><span>Co-schedule a task&#8217;s k samples</span></li>
+    <li><span class="n">#16</span><span>Free memory of idle sandboxes</span></li>
+  </ul>
+  <div class="out"><span class="arrow">→</span>Less time to first step</div>
+</div>
+
+<!-- ============================ phase 3 ============================ -->
+<div class="col" style="left:650px">
+  <svg class="glyph" width="58" height="44" viewBox="0 0 58 44">
+    <line x1="2" y1="22" x2="24" y2="22" stroke="#121110" stroke-width="2"/>
+    <rect x="20" y="17" width="10" height="10" fill="#1F3BEA"/>
+    <path d="M30 22 C 38 22, 40 6, 50 6" fill="none" stroke="#121110" stroke-width="2"/>
+    <line x1="30" y1="22" x2="50" y2="22" stroke="#121110" stroke-width="2"/>
+    <path d="M30 22 C 38 22, 40 38, 50 38" fill="none" stroke="#121110" stroke-width="2"/>
+    <rect x="49" y="2" width="8" height="8" fill="#121110"/><rect x="49" y="18" width="8" height="8" fill="#121110"/>
+    <rect x="49" y="34" width="8" height="8" fill="none" stroke="#1F3BEA" stroke-width="2"/>
+  </svg>
+  <div class="t">Snapshot &amp; resume</div>
+  <div class="cost">Long episodes restarted<br>from step zero</div>
+  <ul>
+    <li><span class="n">#17</span><span>RFC: snapshot, resume, fork</span></li>
+    <li><span class="n">#18</span><span>Filesystem + dialogue snapshots</span></li>
+    <li><span class="n">#19</span><span>Resume INFRA retries</span></li>
+    <li><span class="n">#20</span><span>Fork k rollouts from one prefix</span></li>
+    <li><span class="n">#21</span><span>Memory snapshots, host-local</span></li>
+  </ul>
+  <div class="out"><span class="arrow">→</span>Shared prefixes run once</div>
+</div>
+
+<!-- ============================ phase 4 ============================ -->
+<div class="col" style="left:955px">
+  <svg class="glyph" width="58" height="44" viewBox="0 0 58 44">
+    <path d="M12 22 A 17 17 0 1 1 29 39" fill="none" stroke="#121110" stroke-width="2"/>
+    <path d="M29 39 l 7 -4 M29 39 l 6 5" stroke="#121110" stroke-width="2" fill="none"/>
+    <rect x="25" y="17" width="9" height="9" fill="#1F3BEA"/>
+  </svg>
+  <div class="t">RL data loop</div>
+  <div class="cost">Trials spent where<br>there is no signal</div>
+  <ul>
+    <li><span class="n">#22</span><span>Difficulty-aware sampling</span></li>
+    <li><span class="n">#23</span><span>Policy version on every trial</span></li>
+    <li><span class="n">#24</span><span>Stream verified rollouts</span></li>
+  </ul>
+  <div class="out"><span class="arrow">→</span>Verified rollouts, straight to training</div>
+</div>
+
+<!-- ============================ invariants ============================ -->
+<div class="band">
+  <span class="k">Kept in every phase</span>
+  <span class="i">Mechanisms in core, decisions in CEL policies</span>
+  <span class="i">Rewards only on genuine verdicts</span>
+  <span class="i">Secrets never leave the worker</span>
+</div>
+<div class="foot"><span>github.com/mendotaAI/nacra · label: roadmap</span><span>Issues #9–#24</span></div>
+
+</body>
+</html>
