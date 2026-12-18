@@ -1,7 +1,7 @@
 # Roadmap
 
 <p align="center">
-  <img src="assets/roadmap.png" alt="Nacra roadmap: four phases. 1, resource-aware scheduling (issues 9 to 13), in progress. 2, sandbox efficiency (14 to 16). 3, snapshot and resume (17 to 21). 4, RL data loop (22 to 24). Kept in every phase: mechanisms in core and decisions in CEL policies, rewards only on genuine verdicts, secrets never leave the worker." width="100%">
+  <img src="assets/roadmap.png" alt="Nacra roadmap: four phases. 1, resource-aware scheduling (issues 9 to 13), done in 0.2. 2, sandbox efficiency (33 done, 14), in progress. 3, snapshot and resume through sandbox runtimes (17 to 20). 4, RL data loop (22 to 24). Kept in every phase: mechanisms in core and decisions in CEL policies, rewards only on genuine verdicts, secrets never leave the worker." width="100%">
 </p>
 
 Generating evaluation data and RL rollouts is the part of RL that sits outside the training algorithm and the trainer. Trainers reuse pretraining engines and the algorithms are fairly settled, so most of the remaining cost is in the rollouts themselves:
@@ -15,9 +15,9 @@ This roadmap takes those costs in four phases. Each item is a GitHub issue (labe
 - **Rewards only on genuine verdicts.** Non-genuine verdicts never carry a reward.
 - **Secrets stay on the worker.** They never leave it.
 
-## Phase 1: resource-aware scheduling ([milestone](https://github.com/mendotaAI/nacra/milestone/1))
+## Phase 1: resource-aware scheduling ([milestone](https://github.com/mendotaAI/nacra/milestone/1)), done in 0.2
 
-Pack trials by memory, let CPU be oversubscribed, and let placement see live host load.
+Pack trials by memory, let CPU be oversubscribed, and let placement see live host load. Shipped in [0.2.0](https://github.com/mendotaAI/nacra/releases/tag/v0.2.0): on a 40-core host, the same 36 trials ran 3× faster with zero memory pressure ([guide](OPERATOR_GUIDE.md#resource-aware-scheduling)).
 
 | Issue | Item |
 |---|---|
@@ -29,25 +29,25 @@ Pack trials by memory, let CPU be oversubscribed, and let placement see live hos
 
 ## Phase 2: sandbox efficiency ([milestone](https://github.com/mendotaAI/nacra/milestone/2))
 
-Spend less time starting sandboxes and less memory on idle ones.
+Spend less time starting and tearing down sandboxes.
 
 | Issue | Item |
 |---|---|
-| [#14](https://github.com/mendotaAI/nacra/issues/14) | Prefer hosts with the task's image cached; pre-pull images for queued work |
-| [#15](https://github.com/mendotaAI/nacra/issues/15) | Co-schedule the k samples of one task (grouped rollouts) |
-| [#16](https://github.com/mendotaAI/nacra/issues/16) | Investigate relieving memory held by sandboxes waiting on the model |
+| [#33](https://github.com/mendotaAI/nacra/pull/33) | Deferred Harbor teardown (`harness.options.defer_teardown`), done in 0.2 |
+| [#14](https://github.com/mendotaAI/nacra/issues/14) | Document fast sandbox starts: lazy image loading and deferred teardown |
+
+Narrowed after measuring on a real host and reading [DSec](https://arxiv.org/abs/2609.22978). With Docker's build cache, only a host's first trial of a task is a cold start, and lazy image loading belongs to the container runtime. So image-locality scoring and pre-pulling were dropped. Co-scheduling a task's k samples moved into forking (#20). Reclaiming memory from sandboxes that wait on the model needs a signal only the harness has, so it was dropped too (#15 and #16 closed).
 
 ## Phase 3: snapshot and resume ([milestone](https://github.com/mendotaAI/nacra/milestone/3))
 
-Stop throwing away long-horizon work, and branch rollouts from a shared prefix. A resumed or forked trial records where it came from. Whether it counts for evaluation is a policy decision.
+Stop throwing away long-horizon work, and branch rollouts from a shared prefix. **Snapshots belong to the sandbox runtime; the bookkeeping belongs to Nacra.** An adapter whose runtime can snapshot exposes it. Nacra stores only an opaque reference and the provenance: which snapshot a trial resumed or forked from, at what step, for which task version. Whether such a trial counts for evaluation is a policy decision.
 
 | Issue | Item |
 |---|---|
-| [#17](https://github.com/mendotaAI/nacra/issues/17) | RFC: snapshot, resume and fork in the adapter protocol |
-| [#18](https://github.com/mendotaAI/nacra/issues/18) | Filesystem + conversation snapshots for the command and Harbor adapters |
+| [#17](https://github.com/mendotaAI/nacra/issues/17) | RFC: snapshot, resume and fork through sandbox runtimes |
+| [#18](https://github.com/mendotaAI/nacra/issues/18) | Snapshot capability for an adapter whose runtime has native snapshots |
 | [#19](https://github.com/mendotaAI/nacra/issues/19) | Resume INFRA retries from the latest snapshot (opt-in) |
-| [#20](https://github.com/mendotaAI/nacra/issues/20) | Fork k rollouts from one snapshot |
-| [#21](https://github.com/mendotaAI/nacra/issues/21) | Investigate process-memory snapshots (host-local only) |
+| [#20](https://github.com/mendotaAI/nacra/issues/20) | Fork k rollouts from one snapshot, placed together |
 
 ## Phase 4: RL data loop ([milestone](https://github.com/mendotaAI/nacra/milestone/4))
 

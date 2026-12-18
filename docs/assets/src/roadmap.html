@@ -1,8 +1,7 @@
 <!doctype html>
 <!--
   Nacra roadmap, v5 visual language (paper/ink + one Klein-blue accent, Inter + JetBrains Mono).
-  Canvas 1280 x 652 CSS px; rendered at 2x to docs/assets/roadmap.png with headless Chrome
-  (--force-device-scale-factor=2 --window-size=1280,652), Inter and JetBrains Mono (SIL OFL) inlined from fonts/fonts.css.
+  Canvas 1280 x 652 CSS px; rendered at 2x to docs/assets/roadmap.png.
 -->
 <html>
 <head>
@@ -25,6 +24,8 @@
   .track { position: absolute; left: 40px; right: 40px; top: 177px; height: 1.5px; background: var(--ink); }
   .node { position: absolute; top: 170px; width: 16px; height: 16px; border: 2px solid var(--ink); background: var(--paper); }
   .node.now { background: var(--blue); border-color: var(--blue); }
+  .node.done { background: var(--ink); }
+  .ok { color: var(--blue); font-weight: 700; margin-left: 6px; }
   .when { position: absolute; top: 144px; font: 600 12px "JetBrains Mono", monospace; letter-spacing: .12em; text-transform: uppercase; color: var(--ink3); white-space: nowrap; }
   .when b { color: var(--ink); font-weight: 700; margin-right: 8px; }
   .when.now { color: var(--blue); }
@@ -64,23 +65,24 @@
 </div>
 <!-- legend, top right -->
 <div class="abs mono" style="right:40px; top:40px; font-size:11.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--ink3); text-align:right; line-height:1.9">
+  <span style="display:inline-block; width:12px; height:12px; background:var(--ink); vertical-align:-1px; margin-right:8px"></span>done<br>
   <span style="display:inline-block; width:12px; height:12px; background:var(--blue); vertical-align:-1px; margin-right:8px"></span>in progress<br>
   <span style="display:inline-block; width:12px; height:12px; border:2px solid var(--ink); vertical-align:-1px; margin-right:8px"></span>planned
 </div>
 
 <!-- ============================ timeline ============================ -->
 <div class="track"></div>
-<div class="node now" style="left:40px"></div>
-<div class="node" style="left:345px"></div>
+<div class="node done" style="left:40px"></div>
+<div class="node now" style="left:345px"></div>
 <div class="node" style="left:650px"></div>
 <div class="node" style="left:955px"></div>
-<div class="when now" style="left:66px"><b>01</b>In progress</div>
-<div class="when" style="left:371px"><b>02</b>Next</div>
-<div class="when" style="left:676px"><b>03</b>Planned</div>
+<div class="when" style="left:66px"><b>01</b>Done · 0.2</div>
+<div class="when now" style="left:371px"><b>02</b>In progress</div>
+<div class="when" style="left:676px"><b>03</b>Next</div>
 <div class="when" style="left:981px"><b>04</b>Planned</div>
 
 <!-- ============================ phase 1 ============================ -->
-<div class="col now" style="left:40px">
+<div class="col" style="left:40px">
   <svg class="glyph" width="58" height="44" viewBox="0 0 58 44">
     <rect x="1" y="1" width="56" height="42" fill="none" stroke="#121110" stroke-width="1.5"/>
     <rect x="6" y="6" width="20" height="14" fill="#121110"/><rect x="29" y="6" width="9" height="14" fill="#121110"/>
@@ -90,17 +92,17 @@
   <div class="t">Resource-aware scheduling</div>
   <div class="cost">Memory-bound slots,<br>idle CPU</div>
   <ul>
-    <li><span class="n">#9</span><span>Live host load for policies</span></li>
-    <li><span class="n">#10</span><span>Trials declare memory &amp; CPU</span></li>
-    <li><span class="n">#11</span><span>Pack memory, overcommit CPU</span></li>
-    <li><span class="n">#12</span><span>Pack by observed peak memory</span></li>
-    <li><span class="n">#13</span><span>Density benchmark &amp; guide</span></li>
+    <li><span class="n">#9</span><span>Live host load for policies<span class="ok">✓</span></span></li>
+    <li><span class="n">#10</span><span>Trials declare memory &amp; CPU<span class="ok">✓</span></span></li>
+    <li><span class="n">#11</span><span>Pack memory, overcommit CPU<span class="ok">✓</span></span></li>
+    <li><span class="n">#12</span><span>Pack by observed peak memory<span class="ok">✓</span></span></li>
+    <li><span class="n">#13</span><span>Density benchmark &amp; guide<span class="ok">✓</span></span></li>
   </ul>
-  <div class="out"><span class="arrow">→</span>More trials per host, no OOM</div>
+  <div class="out"><span class="arrow">→</span>3× faster on a real host</div>
 </div>
 
 <!-- ============================ phase 2 ============================ -->
-<div class="col" style="left:345px">
+<div class="col now" style="left:345px">
   <svg class="glyph" width="58" height="44" viewBox="0 0 58 44">
     <rect x="13" y="1" width="40" height="26" fill="none" stroke="#8F8A80" stroke-width="1.5"/>
     <rect x="8" y="8" width="40" height="26" fill="#FFFFFF" stroke="#4F4C46" stroke-width="1.5"/>
@@ -108,11 +110,10 @@
     <rect x="9" y="22" width="9" height="9" fill="#1F3BEA"/><rect x="21" y="22" width="9" height="9" fill="#121110"/>
   </svg>
   <div class="t">Sandbox efficiency</div>
-  <div class="cost">Cold starts,<br>memory held while idle</div>
+  <div class="cost">Cold starts,<br>slow teardown</div>
   <ul>
-    <li><span class="n">#14</span><span>Image locality &amp; pre-pull</span></li>
-    <li><span class="n">#15</span><span>Co-schedule a task&#8217;s k samples</span></li>
-    <li><span class="n">#16</span><span>Free memory of idle sandboxes</span></li>
+    <li><span class="n">#33</span><span>Deferred Harbor teardown<span class="ok">✓</span></span></li>
+    <li><span class="n">#14</span><span>Guide: lazy image loading</span></li>
   </ul>
   <div class="out"><span class="arrow">→</span>Less time to first step</div>
 </div>
@@ -131,11 +132,10 @@
   <div class="t">Snapshot &amp; resume</div>
   <div class="cost">Long episodes restarted<br>from step zero</div>
   <ul>
-    <li><span class="n">#17</span><span>RFC: snapshot, resume, fork</span></li>
-    <li><span class="n">#18</span><span>Filesystem + dialogue snapshots</span></li>
+    <li><span class="n">#17</span><span>RFC: snapshots via runtimes</span></li>
+    <li><span class="n">#18</span><span>Snapshot via a runtime adapter</span></li>
     <li><span class="n">#19</span><span>Resume INFRA retries</span></li>
     <li><span class="n">#20</span><span>Fork k rollouts from one prefix</span></li>
-    <li><span class="n">#21</span><span>Memory snapshots, host-local</span></li>
   </ul>
   <div class="out"><span class="arrow">→</span>Shared prefixes run once</div>
 </div>
