@@ -73,13 +73,13 @@
 <!-- ============================ timeline ============================ -->
 <div class="track"></div>
 <div class="node done" style="left:40px"></div>
-<div class="node now" style="left:345px"></div>
-<div class="node" style="left:650px"></div>
-<div class="node" style="left:955px"></div>
+<div class="node done" style="left:345px"></div>
+<div class="node now" style="left:650px"></div>
+<div class="node done" style="left:955px"></div>
 <div class="when" style="left:66px"><b>01</b>Done · 0.2</div>
-<div class="when now" style="left:371px"><b>02</b>In progress</div>
-<div class="when" style="left:676px"><b>03</b>Next</div>
-<div class="when" style="left:981px"><b>04</b>Planned</div>
+<div class="when" style="left:371px"><b>02</b>Done · 0.3</div>
+<div class="when now" style="left:676px"><b>03</b>In progress · RFC</div>
+<div class="when" style="left:981px"><b>04</b>Done · 0.3</div>
 
 <!-- ============================ phase 1 ============================ -->
 <div class="col" style="left:40px">
@@ -102,7 +102,7 @@
 </div>
 
 <!-- ============================ phase 2 ============================ -->
-<div class="col now" style="left:345px">
+<div class="col" style="left:345px">
   <svg class="glyph" width="58" height="44" viewBox="0 0 58 44">
     <rect x="13" y="1" width="40" height="26" fill="none" stroke="#8F8A80" stroke-width="1.5"/>
     <rect x="8" y="8" width="40" height="26" fill="#FFFFFF" stroke="#4F4C46" stroke-width="1.5"/>
@@ -113,13 +113,13 @@
   <div class="cost">Cold starts,<br>slow teardown</div>
   <ul>
     <li><span class="n">#33</span><span>Deferred Harbor teardown<span class="ok">✓</span></span></li>
-    <li><span class="n">#14</span><span>Guide: lazy image loading</span></li>
+    <li><span class="n">#14</span><span>Guide: lazy image loading<span class="ok">✓</span></span></li>
   </ul>
-  <div class="out"><span class="arrow">→</span>Less time to first step</div>
+  <div class="out"><span class="arrow">→</span>Teardown off the critical path</div>
 </div>
 
 <!-- ============================ phase 3 ============================ -->
-<div class="col" style="left:650px">
+<div class="col now" style="left:650px">
   <svg class="glyph" width="58" height="44" viewBox="0 0 58 44">
     <line x1="2" y1="22" x2="24" y2="22" stroke="#121110" stroke-width="2"/>
     <rect x="20" y="17" width="10" height="10" fill="#1F3BEA"/>
@@ -150,11 +150,11 @@
   <div class="t">RL data loop</div>
   <div class="cost">Trials spent where<br>there is no signal</div>
   <ul>
-    <li><span class="n">#22</span><span>Difficulty-aware sampling</span></li>
-    <li><span class="n">#23</span><span>Policy version on every trial</span></li>
-    <li><span class="n">#24</span><span>Stream verified rollouts</span></li>
+    <li><span class="n">#22</span><span>Difficulty-aware sampling<span class="ok">✓</span></span></li>
+    <li><span class="n">#23</span><span>Policy version on every trial<span class="ok">✓</span></span></li>
+    <li><span class="n">#24</span><span>Stream verified rollouts<span class="ok">✓</span></span></li>
   </ul>
-  <div class="out"><span class="arrow">→</span>Verified rollouts, straight to training</div>
+  <div class="out"><span class="arrow">→</span>56 vs 96 trials, same signal</div>
 </div>
 
 <!-- ============================ invariants ============================ -->
