@@ -44,7 +44,7 @@ Stop throwing away long-horizon work, and branch rollouts from a shared prefix. 
 
 | Issue | Item |
 |---|---|
-| [#17](https://github.com/mendotaAI/nacra/issues/17) | RFC: snapshot, resume and fork through sandbox runtimes |
+| [#17](https://github.com/mendotaAI/nacra/issues/17) | RFC: snapshot, resume and fork through sandbox runtimes ([draft](rfcs/0001-snapshots.md)) |
 | [#18](https://github.com/mendotaAI/nacra/issues/18) | Snapshot capability for an adapter whose runtime has native snapshots |
 | [#19](https://github.com/mendotaAI/nacra/issues/19) | Resume INFRA retries from the latest snapshot (opt-in) |
 | [#20](https://github.com/mendotaAI/nacra/issues/20) | Fork k rollouts from one snapshot, placed together |
