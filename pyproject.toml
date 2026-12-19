@@ -1,6 +1,6 @@
 [project]
 name = "nacra"
-version = "0.2.1"
+version = "0.3.0"
 description = "An open, agent-native control plane for agent evaluation and data generation runs."
 readme = "README.md"
 license = "Apache-2.0"

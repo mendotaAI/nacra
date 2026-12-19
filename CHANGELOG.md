@@ -2,7 +2,11 @@
 
 All notable changes to **Nacra** are documented in this file.
 
-## [Unreleased]
+## [0.3.0] - RL data loop
+
+Phase 4 of the [roadmap](docs/ROADMAP.md), and the rest of Phase 2: what an RL trainer needs from
+rollout generation, each checked end to end on a real host. Everything new is opt-in; campaigns that
+use none of it plan, key and serialize exactly as before.
 
 ### Added
 - **Fast sandbox starts** guide (#14, `docs/OPERATOR_GUIDE.md`): `defer_teardown` for Harbor,

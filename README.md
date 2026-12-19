@@ -20,7 +20,7 @@ uv tool install nacra        # or: pip install nacra
 ```
 
 <p align="center">
-  <strong>New in 0.2.0:</strong> resource-aware scheduling: pack hosts by memory, measured peaks, live host load, faster Harbor trials (<a href="https://github.com/mendotaAI/nacra/releases/tag/v0.2.0">release notes</a>)
+  <strong>New in 0.3.0:</strong> the RL data loop: difficulty-aware sampling, a policy version on every rollout, <code>nacra rollout follow</code> to stream verified rollouts to a trainer, per-task resources from <code>task.toml</code> (<a href="https://github.com/mendotaAI/nacra/releases/tag/v0.3.0">release notes</a>)
 </p>
 
 <p align="center">
