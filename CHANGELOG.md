@@ -5,6 +5,9 @@ All notable changes to **Nacra** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Fast sandbox starts** guide (#14, `docs/OPERATOR_GUIDE.md`): `defer_teardown` for Harbor,
+  keeping the build cache warm, and lazy image loading through the container runtime (stargz, Nydus,
+  SOCI), with measurements from a real host.
 - **Difficulty-aware sampling** (#22), with no new mechanism: `examples/campaign-rl.yaml` caps a
   task's samples with `k` and stops tasks the policy always or never solves with a `stop_when`
   expression, since the trials of an apply are leased sample index first (now documented). In a

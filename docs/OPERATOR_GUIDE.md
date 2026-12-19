@@ -357,6 +357,51 @@ of 8 CPUs and 16 GiB, 400 trials from two arms that declare 4096 and 1024 MiB bu
 The gain depends on how far declared memory is from real use; run the script with your own numbers
 (`--big-mb`, `--big-peak-mb`, ...).
 
+## Fast sandbox starts
+
+Measured on one host (Docker 29, Harbor 0.27, a `python:3.12-slim` task with one `pip install` and a
+5 s solution, one slot):
+
+| Harbor teardown | Environment setup | Trial total |
+| --- | ---: | ---: |
+| deletes its image (Harbor's default) | 9.0 s first, then about 4 s | 32.0 s first, then about 27.3 s |
+| `--no-delete` | about 3.8 s | about 22.5 s |
+
+Two things follow.
+
+**Take teardown off the critical path.** Harbor's own teardown took about 5 s of every trial above.
+With `defer_teardown`, the worker runs Harbor with `--no-delete` and removes the trial's containers
+and the images compose built for it after the trial is committed, in the background, so the slot
+takes its next trial at once (a shared base image is never removed):
+
+```yaml
+arms:
+  - name: model-a
+    harness:
+      kind: harbor
+      version: "0.27.0"
+      agent: terminus-2
+      options: {defer_teardown: true}
+```
+
+On the same host this took a trial from 35.7 s to 31.3 s, with no containers or images left behind.
+
+**Keep the build cache warm.** Only a host's first trial of a task builds cold (9 s here, minutes for
+heavy environments): Docker's layer cache survives the image being removed. Do not prune the build
+cache (`docker builder prune`, `docker system prune`) on worker hosts between trials; prune it when
+the suite changes.
+
+**Large images: lazy loading belongs to the container runtime.** When a task's environment is a big
+prebuilt image (Harbor's `[environment] docker_image`), most of the start is the pull. A lazy-loading
+snapshotter starts the container before the whole image is local and fetches files as they are read:
+[stargz](https://github.com/containerd/stargz-snapshotter) (eStargz images),
+[Nydus](https://github.com/containerd/nydus-snapshotter) or
+[SOCI](https://github.com/awslabs/soci-snapshotter). DeepSeek's DSec
+([arXiv 2609.22978](https://arxiv.org/abs/2609.22978)) reports that agent sandboxes read only 4-13%
+of their images at runtime. Each needs the host's runtime set up for it (Docker with the containerd
+image store, or containerd and nerdctl) and images converted or indexed with the project's tool.
+Nacra needs no change: workers run whatever the host's runtime does.
+
 ## Policy versions for asynchronous RL
 
 When a trainer keeps updating the model while rollouts run, each rollout needs the version of the
