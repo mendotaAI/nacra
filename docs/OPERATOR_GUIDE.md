@@ -414,6 +414,26 @@ stop. The expression sees the same per-arm counts as qualify policies (`genuine`
 them with `&&` or `||` as the comparison needs. In a simulation with six tasks and a cap of 12
 (`tests/control/test_difficulty_sampling.py`), the two tasks near 50% got all 12 samples and the four
 that were always, never, mostly or rarely solved stopped after 4: 40 trials instead of 72.
+## Streaming verified rollouts to a trainer
+
+`nacra rollout follow` prints one JSON line per verified rollout as its verdict is ratified, and a
+retraction when a rollout that counted stops counting (a later `VOID` or `STALE`, or an audit that
+changes its verdict):
+
+```bash
+nacra rollout follow --campaign rl-data --after-seq "$(cat .cursor 2>/dev/null || echo 0)" \
+  | python3 consume_rollouts.py --cursor .cursor
+```
+
+```json
+{"seq": 812, "change": "rollout", "trial": "tr_01...", "campaign": "rl-data", "verdict": "GENUINE_PASS", "reward": 1.0, "task": "t17", "policy_version": "step-1200", "policy_seq": 3, "bundle": {...}}
+{"seq": 840, "change": "retract", "trial": "tr_01...", "campaign": "rl-data", "verdict": "VOID"}
+```
+
+Only ratified verdicts count, so bind a confirm policy (or ratify by hand) for rollouts to flow.
+`examples/consume_rollouts.py` keeps what counts and writes the `seq` of each change it handled to a
+cursor file; passing it back as `--after-seq` resumes without duplicates or missed retractions.
+Read a rollout's files with `nacra rollout read TRIAL <path>`.
 
 ## Sizing notes
 

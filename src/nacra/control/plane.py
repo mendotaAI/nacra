@@ -900,41 +900,18 @@ class ControlPlane:
         )
 
     def _verdict_records(self) -> Iterator[VerdictRecord]:
-        """Every verdict record in the event log, in order (commits, proposals, ratifications, STALE,
-        the verdicts of failed and quarantined trials, and the resets of explicit retries)."""
-        # In these events ``record`` is an attempt record; a verdict record travels as ``verdict``.
-        ended = {
-            EventKind.TRIAL_FAILED.value,
-            EventKind.TRIAL_QUARANTINED.value,
-            EventKind.TRIAL_REQUEUED.value,
-        }
-        kinds = [
-            EventKind.TRIAL_COMMITTED,
-            EventKind.VERDICT_PROPOSED,
-            EventKind.VERDICT_RATIFIED,
-            EventKind.VERDICT_STALE,
-            EventKind.TASK_VERSION_CREATED,
-            EventKind.WORKSPACE_COMMITTED,
-            EventKind.TRIAL_FAILED,
-            EventKind.TRIAL_QUARANTINED,
-            EventKind.TRIAL_REQUEUED,
-        ]
+        """Every verdict record in the event log, in order (:func:`~nacra.control.rollouts.verdict_records`:
+        commits, proposals, ratifications, STALE, the verdicts of failed and quarantined trials, and
+        the resets of explicit retries); ``nacra rollout follow`` reads the same records."""
+        from nacra.control.rollouts import VERDICT_EVENT_KINDS, verdict_records
+
         since = 0
         while True:
-            events = self.events.read(since, kinds, limit=5000)
+            events = self.events.read(since, list(VERDICT_EVENT_KINDS), limit=5000)
             if not events:
                 return
             for event in events:
-                if event.kind in ended:
-                    entries = [event.data, *(event.data.get("retry") or [])]
-                    for entry in entries:
-                        if entry.get("verdict"):
-                            yield VerdictRecord.model_validate(entry["verdict"])
-                    continue
-                if event.data.get("record"):
-                    yield VerdictRecord.model_validate(event.data["record"])
-                for stale in event.data.get("stale") or []:
-                    yield VerdictRecord.model_validate(stale)
+                yield from verdict_records(event)
             since = events[-1].seq
 
     def prune_ops(self) -> int:

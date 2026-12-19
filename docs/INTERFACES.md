@@ -3249,6 +3249,22 @@ and the hidden `_record` digest for `verdicts`, whose rows are records written o
 start-up backfill repeats one), and take `trials.committed_at` as the earliest non-NULL
 `committed_at` over the trial's revisions.
 
+**Following verified rollouts** (`nacra rollout follow`, `nacra.control.rollouts.follow_rollouts`):
+for a trainer that consumes rollouts as they are verified instead of exporting in batches. It
+long-polls `events_wait` for the events that carry verdict records (the same records a catalog
+rebuild reads) and prints one JSON object per line: `{"seq", "change": "rollout", "trial",
+"campaign", "verdict", "reward", "contradicts_outcome", "arm", "task", "task_version", "kind",
+"index", "model", "attempt", "policy_version"?, "policy_seq"?, "bundle": {key, digest, size}?,
+"trajectory_format"?, "trajectory_format_version"?}` when a trial's verdict is ratified `GENUINE_*`
+(a proposal never counts), and `{"seq", "change": "retract", "trial", "campaign", "verdict"}` when
+a trial that counted no longer does (a ratified verdict without a reward, such as `VOID` or
+`STALE`; a `GENUINE_PASS` audited to `GENUINE_FAIL`, or back, is a retract then a rollout). `seq`
+is the event that caused the change. `--after-seq N` resumes after the last change handled: the
+earlier events are replayed without output, so a trial emitted before `N` is still retracted. A
+consumer that stores the `seq` with what it did never handles a change twice. `--campaign` keeps
+other campaigns' trials out; `--until-idle` returns once caught up. Any role that may call
+`events_wait` and `trial_get` may follow.
+
 `Catalog.query` accepts a single read-only `SELECT`/`WITH` statement (`DESCRIBE <view>` lists a
 view's columns and types: `nacra query "describe trials"`); row cap 2000, time cap 10 s, and the
 query database's DuckDB `memory_limit`, which concurrent queries share, is `limits.query_memory_limit`

@@ -27,6 +27,7 @@ from nacra.cli.render import (
     echo_block,
     echo_error,
     echo_json,
+    echo_json_text,
     echo_mutation_notes,
     echo_table,
     echo_warning,
@@ -1067,6 +1068,39 @@ _LIST_PAGE = 5000
 _ATTEMPT_OPTION = (
     "Read the bundle of this attempt (default: the committed one, else the newest ended attempt's)."
 )
+
+
+@rollout_app.command("follow")
+def rollout_follow(
+    ctx: typer.Context,
+    campaign: Annotated[str | None, typer.Option(help="Only this campaign's trials.")] = None,
+    after_seq: Annotated[
+        int, typer.Option(min=0, help="Resume after this seq, the last change you handled (default: all).")
+    ] = 0,
+    until_idle: Annotated[
+        bool, typer.Option("--until-idle", help="Stop once caught up instead of waiting for more.")
+    ] = False,
+    timeout: Annotated[float, typer.Option(min=0, max=55, help="Long-poll timeout per request.")] = 30,
+) -> None:
+    """Stream verified rollouts as JSON lines, for a trainer to consume.
+
+    One line per change: "rollout" when a trial's verdict is ratified GENUINE_* (with its reward,
+    arm, task, policy version and bundle), "retract" when a trial that counted no longer does (a later
+    VOID or STALE, or an audit that changes its verdict). Each line has the seq of the event that
+    caused it: store the last one you handled and pass it as --after-seq to resume without
+    duplicates."""
+    from nacra.control.rollouts import follow_rollouts
+
+    api = state(ctx).api()
+    last = after_seq
+    try:
+        for change in follow_rollouts(
+            api, campaign=campaign, after_seq=after_seq, timeout_s=timeout, until_idle=until_idle
+        ):
+            echo_json_text(json.dumps(change.as_json(), ensure_ascii=False))
+            last = change.seq
+    except KeyboardInterrupt:
+        echo(f"stopped; resume with --after-seq {last}", err=True)
 
 
 @rollout_app.command("ls")

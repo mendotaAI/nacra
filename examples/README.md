@@ -13,6 +13,8 @@ adapter SDK as `adapters/nacra_adapter_sdk.py`.
 - `campaign-rl.yaml`: RL rollout generation. A `stop_when` expression spends samples on tasks near a
   50% pass rate and stops those the policy always or never solves (difficulty-aware sampling), and
   `policy_version` records the checkpoint each rollout came from.
+- `consume_rollouts.py`: a trainer-side consumer of `nacra rollout follow` (JSON lines on stdin): it
+  keeps the verified rollouts that count, drops retracted ones and keeps a resume cursor.
 - `policies/*.cel`: example policies for every hook. Load them with
   `nacra policy put policies/*.cel`; a campaign uses only the ones it binds.
   `confirm_adapter_infra_void.cel` ratifies a VOID and any not-retryable INFRA classification (the
